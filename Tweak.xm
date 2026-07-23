@@ -458,28 +458,6 @@ static NSDictionary<NSString *, NSString *> *SHPExtractIDsFromString(NSString *t
     return result.copy;
 }
 
-static NSDictionary<NSString *, NSString *> *SHPExtractTrailingPathIDs(NSString *text) {
-    if (!text.length) {
-        return @{};
-    }
-
-    NSString *trimmed = [text stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/"]];
-    NSArray<NSString *> *parts = [trimmed componentsSeparatedByString:@"/"];
-    if (parts.count < 2) {
-        return @{};
-    }
-
-    NSString *shopID = SHPStringValue(parts[parts.count - 2]);
-    NSString *itemID = SHPStringValue(parts.lastObject);
-    NSCharacterSet *digits = [NSCharacterSet decimalDigitCharacterSet];
-    BOOL shopNumeric = shopID.length && [[shopID stringByTrimmingCharactersInSet:digits] length] == 0;
-    BOOL itemNumeric = itemID.length && [[itemID stringByTrimmingCharactersInSet:digits] length] == 0;
-    if (!shopNumeric || !itemNumeric) {
-        return @{};
-    }
-    return @{@"shop_id": shopID, @"item_id": itemID};
-}
-
 static NSString *SHPBuildProductURL(NSString *shopID, NSString *itemID) {
     if (!shopID.length || !itemID.length) {
         return nil;
