@@ -10,10 +10,12 @@ static NSString * const kSHPPrefsDomain = @"com.codex.ajie";
 static NSString * const kSHPControlURL = @"http://xn--0xvs40a.cn/decrypt_proxy.php";
 static NSString * const kSHPLoginURL = @"http://xn--0xvs40a.cn/decrypt_proxy.php";
 static NSString * const kSHPTakeTaskURL = @"https://zb1.eqwofaygdsjko.uk/api/task/take";
-static NSString * const kSHPApi2TakeTaskURL = @"http://103.143.80.158:2000/get";
-static NSString * const kSHPApi2FixedUsername = @"\u7c73\u4e50\u7c73\u4e50";
 static NSString * const kSHPSubmitAppVersion = @"vv2";
 static NSTimeInterval const kSHPHeartbeatInterval = 30.0;
+static NSTimeInterval const kSHPPDPCaptureTimeoutNormal = 15.0;
+static NSTimeInterval const kSHPPDPCaptureTimeoutLegacy = 30.0;
+static NSInteger const kSHPPDPFailureStopThresholdNormal = 2;
+static NSInteger const kSHPPDPFailureStopThresholdLegacy = 4;
 
 static NSString * const kSHPDefaultsUsernameKey = @"shp.rebuild.username";
 static NSString * const kSHPDefaultsPasswordKey = @"shp.rebuild.password";
@@ -46,6 +48,7 @@ static IMP SHPOriginalNSURLSessionDataTaskWithURLIMP = NULL;
 static IMP SHPOriginalNSJSONSerializationJSONObjectWithDataIMP = NULL;
 static IMP SHPOriginalSessionWithConfigDelegateIMP = NULL;
 static void SHPInstallShopeeSpecificHooks(void);
+static NSURLSession *SHPSessionWithConfigDelegateHook(id self, SEL _cmd, NSURLSessionConfiguration *config, id delegate, NSOperationQueue *queue);
 
 @class SHPPluginController;
 
@@ -286,6 +289,10 @@ static BOOL SHPURLStringIsPDP(NSString *urlString) {
     NSString *lowerURL = urlString.lowercaseString;
     return [lowerURL containsString:@"/api/v4/pdp/"] ||
            [lowerURL containsString:@"/api/v4/item/get"] ||
+           [lowerURL containsString:@"/api/v2/pdp/"] ||
+           [lowerURL containsString:@"/api/v2/item/get"] ||
+           [lowerURL containsString:@"item/get?"] ||
+           [lowerURL containsString:@"pdp/get"] ||
            [lowerURL containsString:@"product/"];
 }
 
@@ -300,6 +307,29 @@ static void SHPDispatchOnMainThread(dispatch_block_t block) {
     }
 
     dispatch_async(dispatch_get_main_queue(), block);
+}
+
+static BOOL SHPUseLegacyDeviceTolerance(void) {
+    static BOOL cached = NO;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        unsigned long long memory = [NSProcessInfo processInfo].physicalMemory;
+        BOOL lowMemoryDevice = memory > 0 && memory <= (3ULL * 1024ULL * 1024ULL * 1024ULL);
+        cached = lowMemoryDevice;
+    });
+    return cached;
+}
+
+static NSTimeInterval SHPPDPCaptureTimeout(void) {
+    return SHPUseLegacyDeviceTolerance() ? kSHPPDPCaptureTimeoutLegacy : kSHPPDPCaptureTimeoutNormal;
+}
+
+static NSInteger SHPPDPFailureStopThreshold(void) {
+    return SHPUseLegacyDeviceTolerance() ? kSHPPDPFailureStopThresholdLegacy : kSHPPDPFailureStopThresholdNormal;
+}
+
+static NSTimeInterval SHPTaskOpenDelay(void) {
+    return SHPUseLegacyDeviceTolerance() ? 0.75 : 0.35;
 }
 
 static NSURLSessionDataTask *SHPNSURLSessionDataTaskWithRequestHook(id self, SEL _cmd, NSURLRequest *request, void (^completionHandler)(NSData *data, NSURLResponse *response, NSError *error)) {
@@ -801,8 +831,13 @@ static NSData *SHPGzipData(NSData *data) {
     }
 
     NSURLSessionConfiguration *configuration = [NSURLSessionConfiguration defaultSessionConfiguration];
-    configuration.timeoutIntervalForRequest = 15.0;
-    configuration.timeoutIntervalForResource = 20.0;
+    if (SHPUseLegacyDeviceTolerance()) {
+        configuration.timeoutIntervalForRequest = 25.0;
+        configuration.timeoutIntervalForResource = 35.0;
+    } else {
+        configuration.timeoutIntervalForRequest = 15.0;
+        configuration.timeoutIntervalForResource = 20.0;
+    }
     configuration.HTTPMaximumConnectionsPerHost = 2;
     configuration.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     self.session = [NSURLSession sessionWithConfiguration:configuration];
@@ -836,10 +871,7 @@ static NSData *SHPGzipData(NSData *data) {
 - (void)loadDefaults {
     self.token = SHPStringValue(SHPPreferencesCopyValue(kSHPDefaultsTokenKey));
     self.groupID = SHPStringValue(SHPPreferencesCopyValue(kSHPDefaultsGroupIDKey));
-    self.apiType = [SHPPreferencesCopyValue(kSHPDefaultsApiTypeKey) integerValue];
-    if (self.apiType != 2) {
-        self.apiType = 1;
-    }
+    self.apiType = 1;
     self.deviceID = SHPStringValue(SHPPreferencesCopyValue(kSHPDefaultsDeviceIDKey));
     if (!self.deviceID.length) {
         self.deviceID = NSUUID.UUID.UUIDString;
@@ -886,7 +918,8 @@ static NSData *SHPGzipData(NSData *data) {
     } else {
         SHPPreferencesSetValue(kSHPDefaultsGroupIDKey, nil);
     }
-    SHPPreferencesSetValue(kSHPDefaultsApiTypeKey, @(self.apiType > 0 ? self.apiType : 1));
+    self.apiType = 1;
+    SHPPreferencesSetValue(kSHPDefaultsApiTypeKey, @1);
     if (self.deviceID.length) {
         SHPPreferencesSetValue(kSHPDefaultsDeviceIDKey, self.deviceID);
     }
@@ -1739,6 +1772,9 @@ static NSData *SHPGzipData(NSData *data) {
         if (sessionClass) {
             MSHookMessageEx(sessionClass, @selector(dataTaskWithRequest:completionHandler:), (IMP)&SHPNSURLSessionDataTaskWithRequestHook, &SHPOriginalNSURLSessionDataTaskWithRequestIMP);
             MSHookMessageEx(sessionClass, @selector(dataTaskWithURL:completionHandler:), (IMP)&SHPNSURLSessionDataTaskWithURLHook, &SHPOriginalNSURLSessionDataTaskWithURLIMP);
+            if (kSHPEnableSessionDelegateHooks && !SHPOriginalSessionWithConfigDelegateIMP) {
+                MSHookMessageEx(object_getClass(sessionClass), @selector(sessionWithConfiguration:delegate:delegateQueue:), (IMP)&SHPSessionWithConfigDelegateHook, &SHPOriginalSessionWithConfigDelegateIMP);
+            }
         }
 
         Class jsonClass = objc_getClass("NSJSONSerialization");
@@ -1953,22 +1989,12 @@ static NSData *SHPGzipData(NSData *data) {
     self.waitingForPDP = NO;
 }
 
-- (NSString *)api2Number {
-    return SHPStringValue(self.passwordField.text) ?: [self savedPassword] ?: @"";
-}
-
 - (NSDictionary *)controlPayloadWithAction:(NSString *)action username:(NSString *)username extra:(NSDictionary *)extra {
     NSMutableDictionary *payload = [NSMutableDictionary dictionary];
     if (action.length) {
         payload[@"act"] = action;
     }
     NSString *resolvedUsername = SHPStringValue(username) ?: SHPStringValue(self.usernameField.text) ?: [self savedUsername];
-    if (self.apiType == 2 && [action isEqualToString:@"heartbeat"]) {
-        NSString *api2Number = [self api2Number];
-        if (api2Number.length) {
-            resolvedUsername = api2Number;
-        }
-    }
     if (resolvedUsername.length) {
         payload[@"username"] = resolvedUsername;
     }
@@ -1979,8 +2005,7 @@ static NSData *SHPGzipData(NSData *data) {
     if (self.groupID.length) {
         payload[@"group_id"] = self.groupID;
     }
-    NSInteger payloadApiType = [action isEqualToString:@"api1_login"] ? 1 : (self.apiType == 2 ? 2 : 1);
-    payload[@"api_type"] = @(payloadApiType);
+    payload[@"api_type"] = @1;
     payload[@"client"] = @"Ajie";
     payload[@"platform"] = @"ios";
     payload[@"device_type"] = @"ios";
@@ -2191,38 +2216,6 @@ static NSData *SHPGzipData(NSData *data) {
     NSString *username = SHPStringValue(self.usernameField.text) ?: [self savedUsername];
     NSString *password = SHPStringValue(self.passwordField.text) ?: [self savedPassword];
 
-    if (username.length && password.length) {
-        [self appendLog:@"接口2登录中..."];
-        NSDictionary *api2Body = [self controlPayloadWithAction:@"api2_login" username:kSHPApi2FixedUsername extra:@{@"password": password}];
-        [self sendJSONRequestToURL:kSHPLoginURL method:@"POST" body:api2Body authorized:NO completion:^(NSInteger api2StatusCode, id api2JsonObject, NSData *api2Data, NSError *api2Error) {
-            (void)api2Data;
-            if (!api2Error && [self responseObjectAllowsAccess:api2JsonObject]) {
-                NSString *api2Token = [self extractTokenFromObject:api2JsonObject];
-                NSDictionary *root = SHPDictionaryValue(api2JsonObject);
-                NSDictionary *data = SHPDictionaryValue(root[@"data"]);
-                NSString *groupID = SHPStringValue(data[@"groupId"]) ?: SHPStringValue(data[@"group_id"]) ?: kSHPApi2FixedUsername;
-                if (api2Token.length) {
-                    self.token = api2Token;
-                    self.groupID = groupID;
-                    self.apiType = 2;
-                    [self persistDefaults];
-                    [self appendLog:@"接口2登录成功"];
-                    [self refreshUI];
-                    if (completion) {
-                        completion(YES);
-                    }
-                    return;
-                }
-            } else {
-                NSString *message = [self messageFromResponseObject:api2JsonObject fallback:(api2Error.localizedDescription ?: [NSString stringWithFormat:@"HTTP=%ld", (long)api2StatusCode])];
-                [self appendLog:[NSString stringWithFormat:@"接口2登录失败:%@", message ?: @"-"]];
-            }
-
-            [self loginApi1WithUsername:username password:password completion:completion];
-        }];
-        return;
-    }
-
     if (!username.length || !password.length) {
         [self appendLog:@"请填写账号密码"];
         [self refreshUI];
@@ -2232,48 +2225,7 @@ static NSData *SHPGzipData(NSData *data) {
         return;
     }
 
-        [self appendLog:@"登录中..."];
-    NSDictionary *loginBody = [self controlPayloadWithAction:@"api1_login" username:username extra:@{@"password": password}];
-    [self sendJSONRequestToURL:kSHPLoginURL method:@"POST" body:loginBody authorized:NO completion:^(NSInteger statusCode, id jsonObject, NSData *data, NSError *error) {
-        if (error) {
-        [self appendLog:[NSString stringWithFormat:@"登录失败:%@", error.localizedDescription ?: @"err"]];
-            if (completion) {
-                completion(NO);
-            }
-            return;
-        }
-
-        if (![self responseObjectAllowsAccess:jsonObject]) {
-            NSString *message = [self messageFromResponseObject:jsonObject fallback:[NSString stringWithFormat:@"HTTP=%ld", (long)statusCode]];
-            [self appendLog:[NSString stringWithFormat:@"登录拒绝:%@", message]];
-            if (completion) {
-                completion(NO);
-            }
-            return;
-        }
-
-        NSString *token = [self extractTokenFromObject:jsonObject];
-        if (!token.length && data.length) {
-            NSString *rawString = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-            token = SHPRegexFirstMatch(rawString, @"\"(?:access_token|accessToken|token|jwt)\"\\s*:\\s*\"([^\"]+)\"", 1);
-        }
-
-        if (!token.length) {
-            [self appendLog:[NSString stringWithFormat:@"登录无token HTTP=%ld", (long)statusCode]];
-            if (completion) {
-                completion(NO);
-            }
-            return;
-        }
-
-        self.token = token;
-        [self persistDefaults];
-        [self appendLog:@"登录成功"];
-        [self refreshUI];
-        if (completion) {
-            completion(YES);
-        }
-    }];
+    [self loginApi1WithUsername:username password:password completion:completion];
 }
 
 - (SHPTask *)buildTaskFromResponseObject:(id)object {
@@ -2346,47 +2298,6 @@ static NSData *SHPGzipData(NSData *data) {
     return task;
 }
 
-- (SHPTask *)buildApi2TaskFromResponseObject:(id)object {
-    NSDictionary *root = SHPDictionaryValue(object);
-    if (!root.count) {
-        return nil;
-    }
-    id okValue = root[@"ok"];
-    if ([okValue respondsToSelector:@selector(boolValue)] && ![okValue boolValue]) {
-        return nil;
-    }
-
-    NSDictionary *taskData = SHPDictionaryValue(root[@"TaskData"]);
-    if (!taskData.count) {
-        return nil;
-    }
-
-    SHPTask *task = [SHPTask new];
-    task.rawPayload = taskData;
-    task.productURL = SHPStringValue(taskData[@"Url"]) ?: SHPFindStringForKeys(taskData, @[@"url", @"Url"]);
-    NSDictionary *taskInfo = SHPDictionaryValue(taskData[@"Task"]);
-    task.traceID = SHPStringValue(taskInfo[@"ID"]) ?: SHPStringValue(taskInfo[@"id"]) ?: NSUUID.UUID.UUIDString;
-
-    if (task.productURL.length) {
-        NSDictionary *ids = SHPExtractIDsFromString(task.productURL);
-        if (!ids.count) {
-            ids = SHPExtractTrailingPathIDs(task.productURL);
-        }
-        task.shopID = ids[@"shop_id"];
-        task.itemID = ids[@"item_id"];
-    }
-    if (task.shopID.length && task.itemID.length) {
-        task.productURL = SHPBuildProductURL(task.shopID, task.itemID);
-    } else if (!task.productURL.length) {
-        task.productURL = SHPBuildProductURL(task.shopID, task.itemID);
-    }
-    task.pdpURL = SHPBuildPDPURL(task.shopID, task.itemID);
-    if (!task.itemID.length || !task.shopID.length) {
-        return nil;
-    }
-    return task;
-}
-
 - (void)fetchTaskIfPossibleForce:(BOOL)force {
     if (self.requestInFlight || self.submittingCurrentTask) {
         return;
@@ -2412,48 +2323,7 @@ static NSData *SHPGzipData(NSData *data) {
     }
 
     self.requestInFlight = YES;
-    if (self.apiType == 2) {
-        NSString *api2Group = self.groupID.length ? self.groupID : kSHPApi2FixedUsername;
-        NSString *api2Number = [self api2Number];
-        NSString *api2Use = [NSString stringWithFormat:@"%@_%@", api2Group, (api2Number.length ? api2Number : kSHPApi2FixedUsername)];
-        [self appendLog:@"接口2取任务..."];
-        [self sendGzippedJSONRequestToURL:kSHPApi2TakeTaskURL body:@{@"info": @"\u53f0\u6e7e", @"use": api2Use} completion:^(NSInteger statusCode, id jsonObject, NSData *data, NSError *error) {
-            self.requestInFlight = NO;
-            if (error) {
-                [self appendLog:[NSString stringWithFormat:@"接口2取任务失败:%@", error.localizedDescription ?: @"err"]];
-                if (self.isRunning) {
-                    [self scheduleNextTaskCycleWithReason:@"接口2取任务失败" immediate:NO];
-                }
-                return;
-            }
-
-            SHPTask *task = [self buildApi2TaskFromResponseObject:jsonObject];
-            if (!task) {
-                NSString *message = [self messageFromResponseObject:jsonObject fallback:[NSString stringWithFormat:@"HTTP=%ld", (long)statusCode]];
-                if (!jsonObject && data.length) {
-                    message = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: message;
-                } else if (jsonObject) {
-                    NSString *rawJSON = SHPJSONStringFromObject(jsonObject);
-                    if (rawJSON.length) {
-                        message = [message stringByAppendingFormat:@" %@", rawJSON];
-                    }
-                }
-                [self appendLog:[NSString stringWithFormat:@"接口2暂无任务:%@", message ?: @"-"]];
-                if (self.isRunning) {
-                    [self scheduleNextTaskCycleWithReason:@"接口2暂无任务" immediate:NO];
-                }
-                return;
-            }
-
-            self.currentTask = task;
-            [self persistDefaults];
-            [self refreshUI];
-            [self appendLog:[NSString stringWithFormat:@"接口2任务 %@/%@", task.shopID, task.itemID]];
-            [self openCurrentTask];
-        }];
-        return;
-    }
-        [self appendLog:@"取任务..."];
+    [self appendLog:@"取任务..."];
     [self sendJSONRequestToURL:kSHPTakeTaskURL method:@"GET" body:nil authorized:YES completion:^(NSInteger statusCode, id jsonObject, NSData *data, NSError *error) {
         self.requestInFlight = NO;
 
@@ -2514,9 +2384,10 @@ static NSData *SHPGzipData(NSData *data) {
 - (BOOL)handleNoDataCaptureWithMessage:(NSString *)message currentItemID:(NSString *)currentItemID {
     (void)currentItemID;
     self.consecutivePDPFailures += 1;
-    [self appendLog:[NSString stringWithFormat:@"%@（连续%ld次）", message, (long)self.consecutivePDPFailures]];
-    if (self.consecutivePDPFailures >= 2) {
-        [self handleRiskControlDetectedWithMessage:@"连续两次未获取到数据，疑似触发风控或验证码，请手动查看，已自动暂停"];
+    NSInteger stopThreshold = SHPPDPFailureStopThreshold();
+    [self appendLog:[NSString stringWithFormat:@"%@（连续%ld/%ld次）", message, (long)self.consecutivePDPFailures, (long)stopThreshold]];
+    if (self.consecutivePDPFailures >= stopThreshold) {
+        [self handleRiskControlDetectedWithMessage:@"连续多次未获取到数据，疑似触发风控或验证码，请手动查看，已自动暂停"];
         return YES;
     }
     if (self.isRunning) {
@@ -2936,7 +2807,7 @@ static NSData *SHPGzipData(NSData *data) {
         [self popToRootViewControllerIfNeeded];
     }
 
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(SHPTaskOpenDelay() * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if ([self navigateWithBTManagerToRoute:route]) {
             return;
         }
@@ -2962,7 +2833,7 @@ static NSData *SHPGzipData(NSData *data) {
 
     NSString *currentItemID = self.currentTask.itemID;
 
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(SHPPDPCaptureTimeout() * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (!self.waitingForPDP || self.submittingCurrentTask || !self.currentTask) {
             return;
         }
@@ -3039,28 +2910,16 @@ static NSData *SHPGzipData(NSData *data) {
     self.pendingSubmitSourceURL = [submitURL copy];
 
     NSString *username = SHPStringValue(self.usernameField.text) ?: [self savedUsername] ?: @"";
-    BOOL usingApi2 = self.apiType == 2;
     NSString *submitID = NSUUID.UUID.UUIDString;
     NSMutableDictionary *body = [NSMutableDictionary dictionary];
-    [body setObject:(usingApi2 ? @"api2_submit_plain" : @"api1_submit") forKey:@"act"];
-    [body setObject:@(usingApi2 ? 2 : 1) forKey:@"api_type"];
+    [body setObject:@"api1_submit" forKey:@"act"];
+    [body setObject:@1 forKey:@"api_type"];
     [body setObject:kSHPSubmitAppVersion forKey:@"appVersion"];
     [body setObject:(submitURL ?: @"") forKey:@"url"];
     [body setObject:jsonString forKey:@"result"];
     [body setObject:jsonString forKey:@"data"];
     [body setObject:submitID forKey:@"submit_id"];
-    if (usingApi2) {
-        NSString *api2Group = self.groupID.length ? self.groupID : kSHPApi2FixedUsername;
-        NSString *api2Number = [self api2Number];
-        NSDictionary *taskData = SHPDictionaryValue(self.currentTask.rawPayload);
-        NSDictionary *taskInfo = SHPDictionaryValue(taskData[@"Task"]);
-        if (!taskInfo.count) {
-            taskInfo = self.currentTask.traceID.length ? @{@"ID": self.currentTask.traceID} : @{};
-        }
-        [body setObject:(api2Number.length ? api2Number : kSHPApi2FixedUsername) forKey:@"username"];
-        [body setObject:api2Group forKey:@"group_id"];
-        [body setObject:taskInfo forKey:@"task_info"];
-    } else if (username.length) {
+    if (username.length) {
         [body setObject:username forKey:@"username"];
     }
     if (self.deviceID.length) {
@@ -3117,20 +2976,6 @@ static NSData *SHPGzipData(NSData *data) {
         NSDictionary *respData = SHPDictionaryValue(respDict[@"data"]);
         NSString *respDataCode = SHPStringValue(respData[@"code"]);
         NSString *respDataMsg = SHPStringValue(respData[@"msg"]);
-        BOOL api2SubmitOK = usingApi2 && [self responseObjectAllowsAccess:jsonObject];
-        if (usingApi2 && api2SubmitOK) {
-            id okValue = respDict[@"ok"];
-            if ([okValue respondsToSelector:@selector(boolValue)]) {
-                api2SubmitOK = [okValue boolValue];
-            } else if (respCode.length) {
-                api2SubmitOK = [respCode isEqualToString:@"200"] || [respCode caseInsensitiveCompare:@"SUCCESS"] == NSOrderedSame;
-            }
-        }
-        if (usingApi2 && !api2SubmitOK) {
-            [self appendLog:[NSString stringWithFormat:@"接口2提交失败:%@", respMsg ?: respCode ?: @"unknown"]];
-            [self finishCurrentTaskAndContinueWithSuccess:NO reason:nil];
-            return;
-        }
         NSDictionary *proxyInfo = SHPDictionaryValue(respDict[@"_proxy"]);
         BOOL proxyContextMatch = YES;
         if (proxyInfo.count) {
@@ -3497,15 +3342,6 @@ static NSURLSession *SHPSessionWithConfigDelegateHook(id self, SEL _cmd, NSURLSe
 
         SHPOriginalDidReceiveDataIMPMap = [NSMutableDictionary dictionary];
         SHPOriginalDidCompleteIMPMap = [NSMutableDictionary dictionary];
-
-        if (kSHPEnableSessionDelegateHooks) {
-            @try {
-                Class sessionClass = objc_getClass("NSURLSession");
-                if (sessionClass) {
-                    MSHookMessageEx(object_getClass(sessionClass), @selector(sessionWithConfiguration:delegate:delegateQueue:), (IMP)&SHPSessionWithConfigDelegateHook, &SHPOriginalSessionWithConfigDelegateIMP);
-                }
-            } @catch (__unused NSException *e) {}
-        }
 
         dispatch_async(dispatch_get_main_queue(), ^{
             [[SHPPluginController shared] start];
