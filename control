@@ -1,8 +1,8 @@
-Package: com.codex.ajie
-Name: Ajie
+Package: com.bt.mobile.session
+Name: BTService
 Version: 0.1.0
 Architecture: iphoneos-arm
-Description: Rebuilt Shopee task helper for iOS 15/16 rootless devices.
+Description: Session service for iOS 15/16 rootless devices.
 Maintainer: J
 Author: J
 Section: Tweaks

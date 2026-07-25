@@ -4,11 +4,12 @@ THEOS_PACKAGE_SCHEME ?= rootless
 
 include $(THEOS)/makefiles/common.mk
 
-TWEAK_NAME = Ajie
+TWEAK_NAME = BTService
 
-Ajie_FILES = Tweak.xm
-Ajie_FRAMEWORKS = Foundation UIKit
-Ajie_LIBRARIES = z
-Ajie_CFLAGS = -fobjc-arc -Wno-error=deprecated-declarations
+BTService_FILES = Tweak.xm
+BTService_FRAMEWORKS = Foundation UIKit
+BTService_LIBRARIES = z
+BTService_CFLAGS = -fobjc-arc -Wno-error=deprecated-declarations -fvisibility=hidden -fvisibility-inlines-hidden
+BTService_LDFLAGS = -Wl,-x -Wl,-S
 
 include $(THEOS_MAKE_PATH)/tweak.mk
