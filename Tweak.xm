@@ -1980,8 +1980,13 @@ static void SHPInstallStealthHooks(void) {
 - (void)installExtendedCaptureIfNeeded;
 - (NSArray<NSString *> *)controlURLCandidates;
 - (void)sendControlJSONRequestWithMethod:(NSString *)method
+                                     body:(NSDictionary *)body
+                               authorized:(BOOL)authorized
+                               completion:(void (^)(NSInteger statusCode, id jsonObject, NSData *data, NSError *error))completion;
+- (void)sendControlJSONRequestWithMethod:(NSString *)method
                                     body:(NSDictionary *)body
                               authorized:(BOOL)authorized
+                                urlIndex:(NSUInteger)urlIndex
                               completion:(void (^)(NSInteger statusCode, id jsonObject, NSData *data, NSError *error))completion;
 - (void)scheduleNextTaskCycleWithReason:(NSString *)reason immediate:(BOOL)immediate;
 - (void)startHeartbeatWithCompletion:(void (^)(BOOL allowed))completion;
@@ -2318,7 +2323,7 @@ static void SHPInstallStealthHooks(void) {
     self.counterLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
     [self.panelView addSubview:self.counterLabel];
 
-    self.usernameField = [self makeTextFieldWithPlaceholder:@"??"];
+    self.usernameField = [self makeTextFieldWithPlaceholder:@"--"];
     self.usernameField.text = [self savedUsername];
     self.usernameField.delegate = self;
     [self.panelView addSubview:self.usernameField];
@@ -2335,7 +2340,7 @@ static void SHPInstallStealthHooks(void) {
     [self setPasswordVisible:NO];
     [self.panelView addSubview:self.passwordField];
 
-    self.intervalField = [self makeTextFieldWithPlaceholder:@"?? 1-8 ?"];
+    self.intervalField = [self makeTextFieldWithPlaceholder:@"-- 1-8 ?"];
     self.intervalField.text = [self savedIntervalRange];
     self.intervalField.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
     [self.intervalField addTarget:self action:@selector(intervalFieldChanged:) forControlEvents:UIControlEventEditingChanged];
@@ -2426,7 +2431,7 @@ static void SHPInstallStealthHooks(void) {
     [self.miniView addGestureRecognizer:miniTap];
 
     self.pauseStateLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    self.pauseStateLabel.text = @"??????";
+    self.pauseStateLabel.text = @"------";
     self.pauseStateLabel.textColor = [UIColor whiteColor];
     self.pauseStateLabel.backgroundColor = [UIColor colorWithRed:0.90 green:0.30 blue:0.25 alpha:0.92];
     self.pauseStateLabel.font = [UIFont boldSystemFontOfSize:15.0];
@@ -2605,9 +2610,9 @@ static void SHPInstallStealthHooks(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         [self layoutInterface];
 
-        NSString *modeText = self.isRunning ? @"???" : @"???";
-        NSString *tokenText = self.token.length ? @"???" : @"???";
-        self.statusLabel.text = [NSString stringWithFormat:@"??: %@ | %@", tokenText, modeText];
+        NSString *modeText = self.isRunning ? @"--?" : @"--?";
+        NSString *tokenText = self.token.length ? @"--?" : @"--?";
+        self.statusLabel.text = [NSString stringWithFormat:@"--: %@ | %@", tokenText, modeText];
 
         if (self.currentTask.itemID.length && self.currentTask.shopID.length) {
             self.taskLabel.text = [NSString stringWithFormat:@"当前任务: shop=%@  item=%@", self.currentTask.shopID, self.currentTask.itemID];
@@ -2621,7 +2626,7 @@ static void SHPInstallStealthHooks(void) {
         [self.startTaskButton setTitle:(self.isRunning ? @"停止任务" : @"启动任务") forState:UIControlStateNormal];
         self.startTaskButton.backgroundColor = self.isRunning ? [UIColor colorWithRed:0.80 green:0.34 blue:0.22 alpha:1.0] : [UIColor colorWithRed:0.19 green:0.44 blue:0.78 alpha:1.0];
 
-        NSString *miniTitle = self.isMiniMode ? @"??????" : @"??????";
+        NSString *miniTitle = self.isMiniMode ? @"------" : @"------";
         [self.miniModeButton setTitle:miniTitle forState:UIControlStateNormal];
         [self.miniModeButton setTitleColor:(self.isMiniMode ? [UIColor colorWithRed:0.46 green:0.89 blue:0.86 alpha:1.0] : [UIColor colorWithRed:0.55 green:0.62 blue:0.70 alpha:1.0]) forState:UIControlStateNormal];
 
@@ -2632,11 +2637,11 @@ static void SHPInstallStealthHooks(void) {
                 NSInteger seconds = (NSInteger)remaining % 60;
                 self.counterLabel.text = [NSString stringWithFormat:@"本地成功上传: %ld | 休息 %02ld:%02ld", (long)self.successCount, (long)minutes, (long)seconds];
             }
-            [self.startTaskButton setTitle:@"???" forState:UIControlStateNormal];
+            [self.startTaskButton setTitle:@"--?" forState:UIControlStateNormal];
             self.startTaskButton.backgroundColor = [UIColor colorWithRed:0.34 green:0.39 blue:0.47 alpha:1.0];
         }
 
-        NSString *restTitle = self.isRestModeEnabled ? @"???" : @"???";
+        NSString *restTitle = self.isRestModeEnabled ? @"--?" : @"--?";
         [self.restModeButton setTitle:restTitle forState:UIControlStateNormal];
         [self.restModeButton setTitleColor:(self.isRestModeEnabled ? [UIColor colorWithRed:0.46 green:0.89 blue:0.86 alpha:1.0] : [UIColor colorWithRed:0.55 green:0.62 blue:0.70 alpha:1.0]) forState:UIControlStateNormal];
 
@@ -2768,7 +2773,7 @@ static void SHPInstallStealthHooks(void) {
         self.consecutivePDPFailures = 0;
         self.token = nil;
         [self persistDefaults];
-        [self appendLog:@"????????"];
+        [self appendLog:@"--------"];
         [self loginWithCompletion:^(BOOL success) {
             if (success) {
                 [self startHeartbeatWithCompletion:^(BOOL allowed) {
@@ -2787,7 +2792,7 @@ static void SHPInstallStealthHooks(void) {
         self.isResting = NO;
         [self stopCountdownTimer];
         [self stopHeartbeat];
-        [self appendLog:@"???"];
+        [self appendLog:@"--?"];
     }
 }
 
@@ -2810,7 +2815,7 @@ static void SHPInstallStealthHooks(void) {
     [self refreshUI];
 
     if (self.isRunning) {
-        [self appendLog:@"???"];
+        [self appendLog:@"--?"];
         [self refreshPollingState];
         [self startHeartbeatWithCompletion:^(BOOL allowed) {
             if (allowed && self.isRunning) {
@@ -2818,7 +2823,7 @@ static void SHPInstallStealthHooks(void) {
             }
         }];
     } else {
-        [self appendLog:@"???"];
+        [self appendLog:@"--?"];
         [self stopHeartbeat];
         [self refreshPollingState];
     }
@@ -2830,7 +2835,7 @@ static void SHPInstallStealthHooks(void) {
 
 - (void)openTaskButtonTapped {
     if (!self.currentTask) {
-        [self appendLog:@"???"];
+        [self appendLog:@"--?"];
         return;
     }
     [self openCurrentTask];
@@ -2841,7 +2846,7 @@ static void SHPInstallStealthHooks(void) {
     self.lastRestSuccessCount = 0;
     [self persistDefaults];
     [self refreshUI];
-    [self appendLog:@"?????"];
+    [self appendLog:@"----?"];
 }
 
 - (void)refreshPollingState {
@@ -2859,7 +2864,7 @@ static void SHPInstallStealthHooks(void) {
     }
     if (self.isResting) {
         self.isResting = NO;
-        [self appendLog:@"?????????"];
+        [self appendLog:@"--------?"];
         [self persistDefaults];
         [self refreshUI];
     }
@@ -2891,7 +2896,7 @@ static void SHPInstallStealthHooks(void) {
         self.nextFireDate = nil;
         [self stopCountdownTimer];
         if (self.isRunning) {
-            [self scheduleNextTaskCycleWithReason:@"?????" immediate:YES];
+            [self scheduleNextTaskCycleWithReason:@"----?" immediate:YES];
         }
     }
     [self persistDefaults];
@@ -2917,7 +2922,7 @@ static void SHPInstallStealthHooks(void) {
 }
 
 - (void)updateMiniViewContent {
-    NSString *status = self.isRunning ? @"???" : @"???";
+    NSString *status = self.isRunning ? @"--?" : @"--?";
     NSString *count = [NSString stringWithFormat:@"成功:%ld", (long)self.successCount];
     NSString *countdown = @"";
     if (self.nextFireDate && self.isRunning) {
@@ -2974,7 +2979,7 @@ static void SHPInstallStealthHooks(void) {
             MSHookMessageEx(object_getClass(jsonClass), @selector(JSONObjectWithData:options:error:), (IMP)&SHPNSJSONSerializationJSONObjectWithDataHook, &SHPOriginalNSJSONSerializationJSONObjectWithDataIMP);
         }
 
-        [self appendLog:@"?????"];
+        [self appendLog:@"----?"];
     } @catch (NSException *exception) {
         SHPGenericHooksInstalled = NO;
         [self appendLog:[NSString stringWithFormat:@"捕获异常:%@", exception.reason ?: exception.description]];
@@ -2989,7 +2994,7 @@ static void SHPInstallStealthHooks(void) {
     @try {
         SHPInstallExtendedCaptureHooks();
         SHPExtendedCaptureHooksInstalled = YES;
-        [self appendLog:@"???????"];
+        [self appendLog:@"------?"];
     } @catch (NSException *exception) {
         [self appendLog:[NSString stringWithFormat:@"扩展捕获异常:%@", exception.reason ?: exception.description]];
     }
@@ -3012,7 +3017,7 @@ static void SHPInstallStealthHooks(void) {
 
     NSTimeInterval delay = immediate ? 0.2 : [self randomTaskDelay];
     if (!immediate) {
-        [self appendLog:[NSString stringWithFormat:@"%.0fs???", delay]];
+        [self appendLog:[NSString stringWithFormat:@"%.0fs--?", delay]];
     }
 
     self.nextFireDate = [NSDate dateWithTimeIntervalSinceNow:delay];
@@ -3042,7 +3047,7 @@ static void SHPInstallStealthHooks(void) {
     self.pollTimer = [NSTimer scheduledTimerWithTimeInterval:delay target:self selector:@selector(pollTimerFired) userInfo:nil repeats:NO];
     [self persistDefaults];
     [self refreshUI];
-    [self appendLog:[NSString stringWithFormat:@"%ld??????%.0f??", (long)threshold, delay / 60.0]];
+    [self appendLog:[NSString stringWithFormat:@"%ld------%.0f--", (long)threshold, delay / 60.0]];
     return YES;
 }
 
@@ -3064,46 +3069,51 @@ static void SHPInstallStealthHooks(void) {
 }
 
 - (void)sendControlJSONRequestWithMethod:(NSString *)method
+                                     body:(NSDictionary *)body
+                               authorized:(BOOL)authorized
+                               completion:(void (^)(NSInteger statusCode, id jsonObject, NSData *data, NSError *error))completion {
+    [self sendControlJSONRequestWithMethod:method
+                                      body:body
+                                authorized:authorized
+                                  urlIndex:0
+                                completion:completion];
+}
+
+- (void)sendControlJSONRequestWithMethod:(NSString *)method
                                     body:(NSDictionary *)body
                               authorized:(BOOL)authorized
+                                urlIndex:(NSUInteger)urlIndex
                               completion:(void (^)(NSInteger statusCode, id jsonObject, NSData *data, NSError *error))completion {
     NSArray<NSString *> *urls = [self controlURLCandidates];
-    if (!urls.count) {
+    if (urlIndex >= urls.count) {
         if (completion) {
-            completion(0, nil, nil, [NSError errorWithDomain:@"SHPPlugin" code:-3 userInfo:@{NSLocalizedDescriptionKey: @"控制端URL为空"}]);
+            completion(0, nil, nil, [NSError errorWithDomain:@"SHPPlugin" code:-3 userInfo:@{NSLocalizedDescriptionKey: @"control URL empty"}]);
         }
         return;
     }
 
-    __block NSUInteger index = 0;
+    NSString *urlString = urls[urlIndex];
     __weak typeof(self) weakSelf = self;
-    __block void (^tryNext)(void) = nil;
-    tryNext = ^{
+    [self sendJSONRequestToURL:urlString method:method body:body authorized:authorized completion:^(NSInteger statusCode, id jsonObject, NSData *data, NSError *error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {
             return;
         }
 
-        NSString *urlString = urls[index];
-        [strongSelf sendJSONRequestToURL:urlString method:method body:body authorized:authorized completion:^(NSInteger statusCode, id jsonObject, NSData *data, NSError *error) {
-            __strong typeof(weakSelf) innerSelf = weakSelf;
-            if (!innerSelf) {
-                return;
-            }
+        if (error && urlIndex + 1 < urls.count) {
+            [strongSelf appendLog:[NSString stringWithFormat:@"control failed %@, trying %lu/%lu", SHPNetworkErrorSummary(error), (unsigned long)(urlIndex + 2), (unsigned long)urls.count]];
+            [strongSelf sendControlJSONRequestWithMethod:method
+                                                     body:body
+                                               authorized:authorized
+                                                 urlIndex:urlIndex + 1
+                                               completion:completion];
+            return;
+        }
 
-            if (error && index + 1 < urls.count) {
-                [innerSelf appendLog:[NSString stringWithFormat:@"控制端失?%@，试备用%lu/%lu", SHPNetworkErrorSummary(error), (unsigned long)(index + 2), (unsigned long)urls.count]];
-                index += 1;
-                tryNext();
-                return;
-            }
-
-            if (completion) {
-                completion(statusCode, jsonObject, data, error);
-            }
-        }];
-    };
-    tryNext();
+        if (completion) {
+            completion(statusCode, jsonObject, data, error);
+        }
+    }];
 }
 
 - (void)sendJSONRequestToURL:(NSString *)urlString
@@ -3336,7 +3346,7 @@ static void SHPInstallStealthHooks(void) {
 
         if (![self responseObjectAllowsAccess:jsonObject]) {
             NSString *message = [self messageFromResponseObject:jsonObject fallback:[NSString stringWithFormat:@"心跳拒绝 HTTP=%ld", (long)statusCode]];
-            [self stopRunningWithReason:[NSString stringWithFormat:@"??/????? %@", message]];
+            [self stopRunningWithReason:[NSString stringWithFormat:@"--/----? %@", message]];
             if (completion) {
                 completion(NO);
             }
@@ -3413,12 +3423,12 @@ static void SHPInstallStealthHooks(void) {
     }
 
     if (self.isRunning) {
-        [self scheduleNextTaskCycleWithReason:(success ? @"????" : @"??????????") immediate:NO];
+        [self scheduleNextTaskCycleWithReason:(success ? @"----" : @"----------") immediate:NO];
     }
 }
 
 - (void)loginApi1WithUsername:(NSString *)username password:(NSString *)password completion:(void (^)(BOOL success))completion {
-    [self appendLog:@"??1??..."];
+    [self appendLog:@"--1--..."];
     NSDictionary *loginBody = [self controlPayloadWithAction:@"api1_login" username:username extra:@{@"password": password}];
     [self sendControlJSONRequestWithMethod:@"POST" body:loginBody authorized:NO completion:^(NSInteger statusCode, id jsonObject, NSData *data, NSError *error) {
         if (error) {
@@ -3469,7 +3479,7 @@ static void SHPInstallStealthHooks(void) {
     NSString *password = SHPStringValue(self.passwordField.text) ?: [self savedPassword];
 
     if (!username.length || !password.length) {
-        [self appendLog:@"???????"];
+        [self appendLog:@"------?"];
         [self refreshUI];
         if (completion) {
             completion(NO);
@@ -3575,7 +3585,7 @@ static void SHPInstallStealthHooks(void) {
     }
 
     self.requestInFlight = YES;
-    [self appendLog:@"???..."];
+    [self appendLog:@"--?..."];
     [self sendJSONRequestToURL:kSHPTakeTaskURL method:@"GET" body:nil authorized:YES completion:^(NSInteger statusCode, id jsonObject, NSData *data, NSError *error) {
         self.requestInFlight = NO;
 
@@ -3594,9 +3604,9 @@ static void SHPInstallStealthHooks(void) {
         }
 
         if (error) {
-            [self appendLog:[NSString stringWithFormat:@"????? %@", SHPNetworkErrorSummary(error)]];
+            [self appendLog:[NSString stringWithFormat:@"----? %@", SHPNetworkErrorSummary(error)]];
             if (self.isRunning) {
-                [self scheduleNextTaskCycleWithReason:@"?????" immediate:NO];
+                [self scheduleNextTaskCycleWithReason:@"----?" immediate:NO];
             }
             return;
         }
@@ -3615,9 +3625,9 @@ static void SHPInstallStealthHooks(void) {
         BTTaskEnvelope *task = [self buildTaskFromResponseObject:jsonObject];
         if (!task) {
             if (bizCode.length || bizMsg.length) {
-                [self appendLog:[NSString stringWithFormat:@"??? code=%@ msg=%@", bizCode ?: @"-", bizMsg ?: @"-"]];
+                [self appendLog:[NSString stringWithFormat:@"--? code=%@ msg=%@", bizCode ?: @"-", bizMsg ?: @"-"]];
             } else {
-                [self appendLog:[NSString stringWithFormat:@"??? HTTP=%ld", (long)statusCode]];
+                [self appendLog:[NSString stringWithFormat:@"--? HTTP=%ld", (long)statusCode]];
             }
             if (self.isRunning) {
                 [self scheduleNextTaskCycleWithReason:@"暂未取到任务" immediate:NO];
@@ -3637,9 +3647,9 @@ static void SHPInstallStealthHooks(void) {
     (void)currentItemID;
     self.consecutivePDPFailures += 1;
     NSInteger stopThreshold = SHPPDPFailureStopThreshold();
-    [self appendLog:[NSString stringWithFormat:@"%@???%ld/%ld??", message, (long)self.consecutivePDPFailures, (long)stopThreshold]];
+    [self appendLog:[NSString stringWithFormat:@"%@--?%ld/%ld--", message, (long)self.consecutivePDPFailures, (long)stopThreshold]];
     if (self.consecutivePDPFailures >= stopThreshold) {
-        [self handlePauseSignalWithMessage:@"?????????????????????????????????"];
+        [self handlePauseSignalWithMessage:@"--------------------------------?"];
         return YES;
     }
     if (self.isRunning) {
@@ -4030,7 +4040,7 @@ static void SHPInstallStealthHooks(void) {
         }
     }
 
-    [self appendLog:@"????:?????"];
+    [self appendLog:@"----:----?"];
     return NO;
 }
 
@@ -4043,7 +4053,7 @@ static void SHPInstallStealthHooks(void) {
     }
 
     if (!self.currentTask) {
-        [self appendLog:@"????????"];
+        [self appendLog:@"--------"];
         return;
     }
 
@@ -4199,7 +4209,7 @@ static void SHPInstallStealthHooks(void) {
         [body setObject:self.token forKey:@"auth_token"];
     }
 
-    [self appendLog:[NSString stringWithFormat:@"??... %@", submitID]];
+    [self appendLog:[NSString stringWithFormat:@"--... %@", submitID]];
     [self sendControlJSONRequestWithMethod:@"POST" body:body authorized:YES completion:^(NSInteger statusCode, id jsonObject, NSData *data, NSError *error) {
         if (error) {
             [self appendLog:[NSString stringWithFormat:@"提交失败:%@", SHPNetworkErrorSummary(error)]];
@@ -4240,7 +4250,7 @@ static void SHPInstallStealthHooks(void) {
         if (proxyInfo.count && !proxyContextMatch) {
             NSString *proxySubmitID = SHPStringValue(proxyInfo[@"submit_id"]);
             NSString *proxyTaskID = SHPStringValue(proxyInfo[@"task_id"]);
-            [self appendLog:[NSString stringWithFormat:@"??????? submit=%@ task=%@", proxySubmitID ?: @"-", proxyTaskID ?: @"-"]];
+            [self appendLog:[NSString stringWithFormat:@"------? submit=%@ task=%@", proxySubmitID ?: @"-", proxyTaskID ?: @"-"]];
         }
 
         if (respCode.length && ![respCode isEqualToString:@"200"]) {
@@ -4258,7 +4268,7 @@ static void SHPInstallStealthHooks(void) {
 
         if (respMsg.length) {
             NSString *lowerMsg = respMsg.lowercaseString;
-            if ([lowerMsg containsString:@"???"] ||
+            if ([lowerMsg containsString:@"--?"] ||
                 [lowerMsg containsString:@"失败"] ||
                 [lowerMsg containsString:@"错误"] ||
                 [lowerMsg containsString:@"invalid"] ||
@@ -4272,7 +4282,7 @@ static void SHPInstallStealthHooks(void) {
 
         if (respDataMsg.length) {
             NSString *lowerMsg = respDataMsg.lowercaseString;
-            if ([lowerMsg containsString:@"???"] ||
+            if ([lowerMsg containsString:@"--?"] ||
                 [lowerMsg containsString:@"失败"] ||
                 [lowerMsg containsString:@"错误"] ||
                 [lowerMsg containsString:@"invalid"] ||
@@ -4320,7 +4330,7 @@ static void SHPInstallStealthHooks(void) {
             NSDictionary *mainIDs = SHPExtractPDPMainIDs(jsonObject);
             NSString *foundItem = mainIDs[@"item_id"];
             NSString *foundShop = mainIDs[@"shop_id"];
-            [self appendLog:[NSString stringWithFormat:@"PDP????? %@/%@", foundShop ?: @"-", foundItem ?: @"-"]];
+            [self appendLog:[NSString stringWithFormat:@"PDP----? %@/%@", foundShop ?: @"-", foundItem ?: @"-"]];
             return;
         }
         NSString *submitJSONString = jsonString;
@@ -4337,7 +4347,7 @@ static void SHPInstallStealthHooks(void) {
             if ([errorVal isKindOfClass:[NSNumber class]]) {
                 errorCode = errorVal.integerValue;
             }
-            [self appendLog:[NSString stringWithFormat:@"????? error=%ld,????...", (long)errorCode]];
+            [self appendLog:[NSString stringWithFormat:@"----? error=%ld,----...", (long)errorCode]];
 
             NSString *currentItemID = self.currentTask.itemID;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -4358,7 +4368,7 @@ static void SHPInstallStealthHooks(void) {
 
         self.consecutivePDPFailures = 0;
         self.waitingForPDP = NO;
-        [self appendLog:@"????????"];
+        [self appendLog:@"--------"];
         [self submitCapturedJSONString:submitJSONString sourceURL:urlString];
     });
 }
@@ -4390,7 +4400,7 @@ static void SHPInstallStealthHooks(void) {
     }
 
     if (jsonString.length) {
-        [self appendLog:@"????????"];
+        [self appendLog:@"--------"];
         self.consecutivePDPFailures = 0;
         self.waitingForPDP = NO;
         [self submitCapturedJSONString:jsonString sourceURL:self.currentTask.pdpURL];
