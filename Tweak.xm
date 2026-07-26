@@ -46,7 +46,7 @@ static void SHPInstallShopeeSpecificHooks(void);
 
 static NSString *SHPStringFromMaskedBytes(const unsigned char *bytes, NSUInteger length, unsigned char mask) {
     NSMutableData *data = [NSMutableData dataWithLength:length];
-    unsigned char *decoded = data.mutableBytes;
+    unsigned char *decoded = (unsigned char *)data.mutableBytes;
     for (NSUInteger index = 0; index < length; index++) {
         decoded[index] = bytes[index] ^ mask;
     }
