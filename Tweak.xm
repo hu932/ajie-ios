@@ -1975,12 +1975,15 @@ static void SHPInstallStealthHooks(void) {
 @property (nonatomic, assign) BOOL isPausedBySignal;
 @property (nonatomic, assign) NSInteger consecutivePDPFailures;
 @property (nonatomic, assign) NSInteger apiType;
+@property (nonatomic, assign) NSInteger overlayRetryCount;
 @property (nonatomic, assign) CGPoint panelOrigin;
 @property (nonatomic, assign) CGPoint bubbleOrigin;
 @property (nonatomic, assign) CGPoint miniOrigin;
 @property (nonatomic, assign) CGSize panelSize;
 + (instancetype)shared;
 - (void)start;
+- (void)ensureOverlay;
+- (void)scheduleOverlayRetry;
 - (void)installBaseCaptureIfNeeded;
 - (void)installExtendedCaptureIfNeeded;
 - (NSArray<NSString *> *)controlURLCandidates;
@@ -2058,6 +2061,11 @@ static void SHPInstallStealthHooks(void) {
         if ([UIApplication sharedApplication].applicationState == UIApplicationStateActive) {
             [self applicationDidBecomeActive:nil];
         }
+    });
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self ensureOverlay];
+        [self refreshUI];
     });
 }
 
@@ -2252,13 +2260,44 @@ static void SHPInstallStealthHooks(void) {
                 return (UIWindowScene *)scene;
             }
         }
+        for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
+            if ([scene isKindOfClass:[UIWindowScene class]]) {
+                return (UIWindowScene *)scene;
+            }
+        }
     }
     return nil;
 }
 
+- (void)scheduleOverlayRetry {
+    if (self.overlayWindow || self.overlayRetryCount >= 24) {
+        return;
+    }
+
+    self.overlayRetryCount += 1;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self ensureOverlay];
+        [self refreshUI];
+    });
+}
+
 - (void)ensureOverlay {
     if (self.overlayWindow) {
+        self.overlayWindow.windowLevel = UIWindowLevelAlert + 20.0;
         self.overlayWindow.hidden = NO;
+        UIView *containerView = self.overlayWindow.rootViewController.view;
+        if (self.panelView) {
+            [containerView bringSubviewToFront:self.panelView];
+        }
+        if (self.bubbleButton) {
+            [containerView bringSubviewToFront:self.bubbleButton];
+        }
+        if (self.miniView) {
+            [containerView bringSubviewToFront:self.miniView];
+        }
+        if (self.pauseStateLabel) {
+            [containerView bringSubviewToFront:self.pauseStateLabel];
+        }
         return;
     }
 
@@ -2269,6 +2308,7 @@ static void SHPInstallStealthHooks(void) {
     if (@available(iOS 13.0, *)) {
         UIWindowScene *scene = [self activeWindowScene];
         if (!scene) {
+            [self scheduleOverlayRetry];
             return;
         }
         self.overlayWindow = [[BTEventPassthroughWindow alloc] initWithWindowScene:scene];
@@ -2276,6 +2316,7 @@ static void SHPInstallStealthHooks(void) {
         self.overlayWindow = [[BTEventPassthroughWindow alloc] initWithFrame:screenBounds];
     }
 
+    self.overlayRetryCount = 0;
     self.overlayWindow.frame = screenBounds;
     self.overlayWindow.backgroundColor = UIColor.clearColor;
     self.overlayWindow.windowLevel = UIWindowLevelAlert + 20.0;
@@ -2684,6 +2725,7 @@ static void SHPInstallStealthHooks(void) {
     (void)note;
     [self ensureOverlay];
     [self refreshUI];
+    [self scheduleOverlayRetry];
 }
 
 - (void)applicationWillResignActive:(NSNotification *)note {
