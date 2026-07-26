@@ -1,4 +1,4 @@
-name: Build Deb
+name: Build Rootless Deb
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
+  build-rootless:
     runs-on: ubuntu-latest
 
     steps:
@@ -36,8 +36,6 @@ jobs:
           echo "THEOS=${THEOS}" >> "$GITHUB_ENV"
 
       - name: Build rootless deb
-        id: build_rootless
-        continue-on-error: true
         env:
           THEOS: ${{ env.THEOS }}
         run: |
@@ -50,66 +48,11 @@ jobs:
             [ -f "$f" ] && mv "$f" "${f%.deb}-rootless.deb"
           done
 
-      - name: Build rootful deb
-        id: build_rootful
-        continue-on-error: true
-        env:
-          THEOS: ${{ env.THEOS }}
-        run: |
-          set -o pipefail
-          make clean
-          rm -rf packages/ .theos/_/packages/
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME= 2>&1 | tee build-rootful.log
-          find . -name "*.deb" -path "*packages*" -exec cp {} output/ \;
-          for f in output/*.deb; do
-            echo "$f" | grep -q "rootless" && continue
-            [ -f "$f" ] && mv "$f" "${f%.deb}-rootful.deb" 2>/dev/null || true
-          done
-
-      - name: Summarize build failure
-        if: steps.build_rootless.outcome != 'success' || steps.build_rootful.outcome != 'success'
-        shell: bash
-        run: |
-          {
-            echo "## Build results"
-            echo
-            echo "### Rootless: ${{ steps.build_rootless.outcome }}"
-            echo '```text'
-            grep -n "error:" build-rootless.log | tail -n 20 || echo "no errors"
-            echo '```'
-            echo
-            echo "### Rootful: ${{ steps.build_rootful.outcome }}"
-            echo '```text'
-            grep -n "error:" build-rootful.log | tail -n 20 || echo "no errors"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload deb artifacts
+      - name: Upload rootless deb artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: shopee-task-hook-deb
+          name: ajie-rootless-deb
           path: |
             build-rootless.log
-            build-rootful.log
             output/*.deb
-
-      - name: Fail workflow if any build failed
-        if: steps.build_rootless.outcome != 'success' || steps.build_rootful.outcome != 'success'
-        shell: bash
-        run: |
-          echo "Rootless outcome: ${{ steps.build_rootless.outcome }}"
-          echo "Rootful outcome: ${{ steps.build_rootful.outcome }}"
-          echo
-          echo "==== rootless errors ===="
-          grep -n -i -E "error:|fatal error:|undefined symbols|ld:|make\\[[0-9]+\\]: \\*\\*\\*" build-rootless.log | tail -n 80 || true
-          echo
-          echo "==== rootless log tail ===="
-          tail -n 120 build-rootless.log || true
-          echo
-          echo "==== rootful errors ===="
-          grep -n -i -E "error:|fatal error:|undefined symbols|ld:|make\\[[0-9]+\\]: \\*\\*\\*" build-rootful.log | tail -n 80 || true
-          echo
-          echo "==== rootful log tail ===="
-          tail -n 120 build-rootful.log || true
-          exit 1
