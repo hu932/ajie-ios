@@ -56,6 +56,7 @@ static NSString * const kSHPDefaultsLastRestSuccessCountKey = @"session.state.la
 static BOOL const kSHPEnableExtendedCaptureHooks = YES;
 static BOOL const kSHPEnableSessionDelegateHooks = YES;
 static BOOL const kSHPEnablePrivateNavigation = YES;
+static BOOL const kSHPEnableRiskyStealthHooks = NO;
 static BOOL SHPGenericHooksInstalled = NO;
 static BOOL SHPExtendedCaptureHooksInstalled = NO;
 static BOOL SHPStealthHooksInstalled = NO;
@@ -1757,11 +1758,13 @@ static void SHPInstallStealthHooks(void) {
 
         Class applicationClass = objc_getClass("UIApplication");
         SHPHookInstanceMethodIfAvailable(applicationClass, @selector(canOpenURL:), (IMP)&SHPCanOpenURLHook, &SHPOriginalCanOpenURLIMP);
-        SHPHookInstanceMethodIfAvailable(applicationClass, @selector(windows), (IMP)&SHPUIApplicationWindowsHook, &SHPOriginalUIApplicationWindowsIMP);
-        SHPHookInstanceMethodIfAvailable(applicationClass, @selector(keyWindow), (IMP)&SHPUIApplicationKeyWindowHook, &SHPOriginalUIApplicationKeyWindowIMP);
+        if (kSHPEnableRiskyStealthHooks) {
+            SHPHookInstanceMethodIfAvailable(applicationClass, @selector(windows), (IMP)&SHPUIApplicationWindowsHook, &SHPOriginalUIApplicationWindowsIMP);
+            SHPHookInstanceMethodIfAvailable(applicationClass, @selector(keyWindow), (IMP)&SHPUIApplicationKeyWindowHook, &SHPOriginalUIApplicationKeyWindowIMP);
 
-        Class windowSceneClass = objc_getClass("UIWindowScene");
-        SHPHookInstanceMethodIfAvailable(windowSceneClass, @selector(windows), (IMP)&SHPUIWindowSceneWindowsHook, &SHPOriginalUIWindowSceneWindowsIMP);
+            Class windowSceneClass = objc_getClass("UIWindowScene");
+            SHPHookInstanceMethodIfAvailable(windowSceneClass, @selector(windows), (IMP)&SHPUIWindowSceneWindowsHook, &SHPOriginalUIWindowSceneWindowsIMP);
+        }
 
         Class processInfoClass = objc_getClass("NSProcessInfo");
         SHPHookInstanceMethodIfAvailable(processInfoClass, @selector(environment), (IMP)&SHPProcessInfoEnvironmentHook, &SHPOriginalProcessInfoEnvironmentIMP);
@@ -1787,31 +1790,33 @@ static void SHPInstallStealthHooks(void) {
         SHPHookSymbol("fopen", (void *)&SHPFopenHook, (void **)&SHPOriginalFopen);
         SHPHookSymbol("opendir", (void *)&SHPOpendirHook, (void **)&SHPOriginalOpendir);
         SHPHookSymbol("readdir", (void *)&SHPReaddirHook, (void **)&SHPOriginalReaddir);
-        SHPHookSymbol("dlopen", (void *)&SHPDlopenHook, (void **)&SHPOriginalDlopen);
-        SHPHookSymbol("dladdr", (void *)&SHPDladdrHook, (void **)&SHPOriginalDladdr);
-        SHPHookSymbol("_dyld_image_count", (void *)&SHPDyldImageCountHook, (void **)&SHPOriginalDyldImageCount);
-        SHPHookSymbol("_dyld_get_image_name", (void *)&SHPDyldGetImageNameHook, (void **)&SHPOriginalDyldGetImageName);
-        SHPHookSymbol("_dyld_get_image_header", (void *)&SHPDyldGetImageHeaderHook, (void **)&SHPOriginalDyldGetImageHeader);
-        SHPHookSymbol("_dyld_get_image_vmaddr_slide", (void *)&SHPDyldGetImageVMAddrSlideHook, (void **)&SHPOriginalDyldGetImageVMAddrSlide);
-        SHPHookSymbol("objc_getClassList", (void *)&SHPObjcGetClassListHook, (void **)&SHPOriginalObjcGetClassList);
-        SHPHookSymbol("NSClassFromString", (void *)&SHPNSClassFromStringHook, (void **)&SHPOriginalNSClassFromString);
-        SHPHookSymbol("objc_getClass", (void *)&SHPObjcGetClassHook, (void **)&SHPOriginalObjcGetClass);
-        SHPHookSymbol("objc_lookUpClass", (void *)&SHPObjcLookUpClassHook, (void **)&SHPOriginalObjcLookUpClass);
-        SHPHookSymbol("objc_getRequiredClass", (void *)&SHPObjcGetRequiredClassHook, (void **)&SHPOriginalObjcGetRequiredClass);
-        SHPHookSymbol("objc_copyImageNames", (void *)&SHPObjcCopyImageNamesHook, (void **)&SHPOriginalObjcCopyImageNames);
-        SHPHookSymbol("objc_copyClassNamesForImage", (void *)&SHPObjcCopyClassNamesForImageHook, (void **)&SHPOriginalObjcCopyClassNamesForImage);
         SHPHookSymbol("getenv", (void *)&SHPGetenvHook, (void **)&SHPOriginalGetenv);
         SHPHookSymbol("realpath", (void *)&SHPRealpathHook, (void **)&SHPOriginalRealpath);
         SHPHookSymbol("readlink", (void *)&SHPReadlinkHook, (void **)&SHPOriginalReadlink);
-        SHPHookSymbol("fork", (void *)&SHPForkHook, (void **)&SHPOriginalFork);
-        SHPHookSymbol("system", (void *)&SHPSystemHook, (void **)&SHPOriginalSystem);
-        SHPHookSymbol("popen", (void *)&SHPPopenHook, (void **)&SHPOriginalPopen);
-        SHPHookSymbol("posix_spawn", (void *)&SHPPosixSpawnHook, (void **)&SHPOriginalPosixSpawn);
-        SHPHookSymbol("posix_spawnp", (void *)&SHPPosixSpawnpHook, (void **)&SHPOriginalPosixSpawnp);
-        SHPHookSymbol("ptrace", (void *)&SHPPtraceHook, (void **)&SHPOriginalPtrace);
-        SHPHookSymbol("sysctl", (void *)&SHPSysctlHook, (void **)&SHPOriginalSysctl);
-        SHPHookSymbol("sysctlbyname", (void *)&SHPSysctlbynameHook, (void **)&SHPOriginalSysctlbyname);
-        SHPHookSymbol("dlsym", (void *)&SHPDlsymHook, (void **)&SHPOriginalDlsym);
+        if (kSHPEnableRiskyStealthHooks) {
+            SHPHookSymbol("dlopen", (void *)&SHPDlopenHook, (void **)&SHPOriginalDlopen);
+            SHPHookSymbol("dladdr", (void *)&SHPDladdrHook, (void **)&SHPOriginalDladdr);
+            SHPHookSymbol("_dyld_image_count", (void *)&SHPDyldImageCountHook, (void **)&SHPOriginalDyldImageCount);
+            SHPHookSymbol("_dyld_get_image_name", (void *)&SHPDyldGetImageNameHook, (void **)&SHPOriginalDyldGetImageName);
+            SHPHookSymbol("_dyld_get_image_header", (void *)&SHPDyldGetImageHeaderHook, (void **)&SHPOriginalDyldGetImageHeader);
+            SHPHookSymbol("_dyld_get_image_vmaddr_slide", (void *)&SHPDyldGetImageVMAddrSlideHook, (void **)&SHPOriginalDyldGetImageVMAddrSlide);
+            SHPHookSymbol("objc_getClassList", (void *)&SHPObjcGetClassListHook, (void **)&SHPOriginalObjcGetClassList);
+            SHPHookSymbol("NSClassFromString", (void *)&SHPNSClassFromStringHook, (void **)&SHPOriginalNSClassFromString);
+            SHPHookSymbol("objc_getClass", (void *)&SHPObjcGetClassHook, (void **)&SHPOriginalObjcGetClass);
+            SHPHookSymbol("objc_lookUpClass", (void *)&SHPObjcLookUpClassHook, (void **)&SHPOriginalObjcLookUpClass);
+            SHPHookSymbol("objc_getRequiredClass", (void *)&SHPObjcGetRequiredClassHook, (void **)&SHPOriginalObjcGetRequiredClass);
+            SHPHookSymbol("objc_copyImageNames", (void *)&SHPObjcCopyImageNamesHook, (void **)&SHPOriginalObjcCopyImageNames);
+            SHPHookSymbol("objc_copyClassNamesForImage", (void *)&SHPObjcCopyClassNamesForImageHook, (void **)&SHPOriginalObjcCopyClassNamesForImage);
+            SHPHookSymbol("fork", (void *)&SHPForkHook, (void **)&SHPOriginalFork);
+            SHPHookSymbol("system", (void *)&SHPSystemHook, (void **)&SHPOriginalSystem);
+            SHPHookSymbol("popen", (void *)&SHPPopenHook, (void **)&SHPOriginalPopen);
+            SHPHookSymbol("posix_spawn", (void *)&SHPPosixSpawnHook, (void **)&SHPOriginalPosixSpawn);
+            SHPHookSymbol("posix_spawnp", (void *)&SHPPosixSpawnpHook, (void **)&SHPOriginalPosixSpawnp);
+            SHPHookSymbol("ptrace", (void *)&SHPPtraceHook, (void **)&SHPOriginalPtrace);
+            SHPHookSymbol("sysctl", (void *)&SHPSysctlHook, (void **)&SHPOriginalSysctl);
+            SHPHookSymbol("sysctlbyname", (void *)&SHPSysctlbynameHook, (void **)&SHPOriginalSysctlbyname);
+            SHPHookSymbol("dlsym", (void *)&SHPDlsymHook, (void **)&SHPOriginalDlsym);
+        }
     } @catch (__unused NSException *exception) {}
 }
 
@@ -4606,13 +4611,8 @@ static NSURLSession *SHPSessionWithConfigDelegateHook(id self, SEL _cmd, NSURLSe
         SHPOriginalDidReceiveDataIMPMap = [NSMutableDictionary dictionary];
         SHPOriginalDidCompleteIMPMap = [NSMutableDictionary dictionary];
 
-        SHPInstallStealthHooks();
-
-        BTEventCoordinator *controller = [BTEventCoordinator shared];
-        [controller installBaseCaptureIfNeeded];
-        [controller installExtendedCaptureIfNeeded];
-
-        dispatch_async(dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            BTEventCoordinator *controller = [BTEventCoordinator shared];
             [controller start];
         });
     }
