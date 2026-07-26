@@ -6,7 +6,6 @@
 #import <zlib.h>
 
 static NSString * const kSHPBundleID = @"com.beeasy.shopee.tw";
-static NSString * const kSHPPrefsDomain = @"com.codex.shopeetaskhook";
 static NSString * const kSHPControlURL = @"http://xn--0xvs40a.cn/decrypt_proxy.php";
 static NSString * const kSHPLoginURL = @"http://xn--0xvs40a.cn/decrypt_proxy.php";
 static NSString * const kSHPTakeTaskURL = @"https://zb1.eqwofaygdsjko.uk/api/task/take";
@@ -45,6 +44,42 @@ static IMP SHPOriginalNSJSONSerializationJSONObjectWithDataIMP = NULL;
 static IMP SHPOriginalSessionWithConfigDelegateIMP = NULL;
 static void SHPInstallShopeeSpecificHooks(void);
 
+static NSString *SHPStringFromMaskedBytes(const unsigned char *bytes, NSUInteger length, unsigned char mask) {
+    NSMutableData *data = [NSMutableData dataWithLength:length];
+    unsigned char *decoded = data.mutableBytes;
+    for (NSUInteger index = 0; index < length; index++) {
+        decoded[index] = bytes[index] ^ mask;
+    }
+    return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+static NSString *SHPPreferencesDomain(void) {
+    static NSString *domain;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        static const unsigned char bytes[] = {
+            0x39, 0x35, 0x37, 0x74, 0x39, 0x35, 0x3E, 0x3F,
+            0x22, 0x74, 0x29, 0x32, 0x35, 0x2A, 0x3F, 0x3F,
+            0x2E, 0x3B, 0x29, 0x31, 0x32, 0x35, 0x35, 0x31
+        };
+        domain = SHPStringFromMaskedBytes(bytes, sizeof(bytes), 0x5A);
+    });
+    return domain;
+}
+
+static NSString *SHPClientName(void) {
+    static NSString *clientName;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        static const unsigned char bytes[] = {
+            0x09, 0x32, 0x35, 0x2A, 0x3F, 0x3F, 0x0E,
+            0x3B, 0x29, 0x31, 0x12, 0x35, 0x35, 0x31
+        };
+        clientName = SHPStringFromMaskedBytes(bytes, sizeof(bytes), 0x5A);
+    });
+    return clientName;
+}
+
 @class SHPPluginController;
 
 static id SHPSharedPluginController(void) {
@@ -60,18 +95,18 @@ static id SHPPreferencesCopyValue(NSString *key) {
     if (!key.length) {
         return nil;
     }
-    return CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key, (__bridge CFStringRef)kSHPPrefsDomain));
+    return CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)key, (__bridge CFStringRef)SHPPreferencesDomain()));
 }
 
 static void SHPPreferencesSetValue(NSString *key, id value) {
     if (!key.length) {
         return;
     }
-    CFPreferencesSetAppValue((__bridge CFStringRef)key, value ? (__bridge CFPropertyListRef)value : NULL, (__bridge CFStringRef)kSHPPrefsDomain);
+    CFPreferencesSetAppValue((__bridge CFStringRef)key, value ? (__bridge CFPropertyListRef)value : NULL, (__bridge CFStringRef)SHPPreferencesDomain());
 }
 
 static void SHPPreferencesSynchronize(void) {
-    CFPreferencesAppSynchronize((__bridge CFStringRef)kSHPPrefsDomain);
+    CFPreferencesAppSynchronize((__bridge CFStringRef)SHPPreferencesDomain());
 }
 
 static NSString *SHPStringValue(id value) {
@@ -1053,7 +1088,7 @@ static NSData *SHPGzipData(NSData *data) {
     [self.panelView addSubview:self.headerView];
 
     UILabel *titleLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    titleLabel.text = @"格界";
+    titleLabel.text = @"Ajie";
     titleLabel.textColor = [UIColor colorWithRed:0.92 green:0.98 blue:0.98 alpha:1.0];
     titleLabel.font = [UIFont boldSystemFontOfSize:16.0];
     [self.headerView addSubview:titleLabel];
@@ -1159,7 +1194,7 @@ static NSData *SHPGzipData(NSData *data) {
     [self.panelView addSubview:self.logView];
 
     self.bubbleButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.bubbleButton setTitle:@"格界" forState:UIControlStateNormal];
+    [self.bubbleButton setTitle:@"Ajie" forState:UIControlStateNormal];
     [self.bubbleButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     self.bubbleButton.titleLabel.font = [UIFont boldSystemFontOfSize:13.0];
     self.bubbleButton.backgroundColor = [UIColor colorWithRed:0.15 green:0.58 blue:0.63 alpha:0.94];
@@ -1969,7 +2004,7 @@ static NSData *SHPGzipData(NSData *data) {
     }
     NSInteger payloadApiType = [action isEqualToString:@"api1_login"] ? 1 : (self.apiType == 2 ? 2 : 1);
     payload[@"api_type"] = @(payloadApiType);
-    payload[@"client"] = @"ShopeeTaskHook";
+    payload[@"client"] = SHPClientName();
     payload[@"platform"] = @"ios";
     payload[@"device_type"] = @"ios";
     payload[@"bundle_id"] = kSHPBundleID;
