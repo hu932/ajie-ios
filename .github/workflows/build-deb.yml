@@ -45,6 +45,7 @@ jobs:
           THEOS: ${{ env.THEOS }}
         run: |
           set -o pipefail
+          cp control.rootless control
           make clean
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless 2>&1 | tee build-rootless.log
           mkdir -p output
@@ -60,6 +61,7 @@ jobs:
           THEOS: ${{ env.THEOS }}
         run: |
           set -o pipefail
+          cp control.rootful control
           make clean
           rm -rf packages/ .theos/_/packages/
           make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME= 2>&1 | tee build-rootful.log
@@ -68,6 +70,10 @@ jobs:
             echo "$f" | grep -q "rootless" && continue
             [ -f "$f" ] && mv "$f" "${f%.deb}-rootful.deb" 2>/dev/null || true
           done
+
+      - name: Restore default control
+        if: always()
+        run: cp control.rootless control
 
       - name: Summarize build failure
         if: steps.build_rootless.outcome != 'success' || steps.build_rootful.outcome != 'success'

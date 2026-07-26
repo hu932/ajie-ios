@@ -1,0 +1,9 @@
+Package: com.bt.mobile.session
+Name: BTService
+Version: 0.1.1
+Architecture: iphoneos-arm
+Description: Session service for iOS 14+ rootful devices.
+Maintainer: J
+Author: J
+Section: Tweaks
+Depends: firmware (>= 14.0)
