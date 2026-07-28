@@ -37,6 +37,25 @@ static BOOL const kSHPEnableShopeeSpecificHooks = NO;
 static BOOL SHPGenericHooksInstalled = NO;
 static BOOL SHPShopeeSpecificHooksInstalled = NO;
 
+static BOOL SHPBundleIDIsSupportedShopee(NSString *bundleID) {
+    if (!bundleID.length) {
+        return NO;
+    }
+    NSArray<NSString *> *supportedBundleIDs = @[
+        @"com.beeasy.shopee.tw",
+        @"com.shopee.tw",
+        @"com.shopee.shopeetw",
+        @"com.shopee.shopee.tw"
+    ];
+    for (NSString *candidate in supportedBundleIDs) {
+        if ([bundleID caseInsensitiveCompare:candidate] == NSOrderedSame) {
+            return YES;
+        }
+    }
+    NSString *lower = bundleID.lowercaseString ?: @"";
+    return [lower containsString:@"shopee"] && ([lower containsString:@".tw"] || [lower hasSuffix:@"tw"] || [lower containsString:@"taiwan"]);
+}
+
 static NSMutableDictionary<NSString *, NSValue *> *SHPOriginalDidReceiveDataIMPMap;
 static NSMutableDictionary<NSString *, NSValue *> *SHPOriginalDidCompleteIMPMap;
 static IMP SHPOriginalNSURLSessionDataTaskWithRequestIMP = NULL;
@@ -4388,7 +4407,7 @@ static NSURLSession *SHPSessionWithConfigDelegateHook(id self, SEL _cmd, NSURLSe
 %ctor {
     @autoreleasepool {
         NSString *bundleID = [[NSBundle mainBundle] bundleIdentifier];
-        if (![bundleID isEqualToString:kSHPBundleID]) {
+        if (!SHPBundleIDIsSupportedShopee(bundleID)) {
             return;
         }
 

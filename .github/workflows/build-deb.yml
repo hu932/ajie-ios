@@ -54,6 +54,11 @@ jobs:
         run: |
           set -euo pipefail
           make clean
+          if [ "$BUILD_LABEL" = "rootful" ]; then
+            sed -i 's/^Architecture:.*/Architecture: iphoneos-arm/' control
+          else
+            sed -i 's/^Architecture:.*/Architecture: iphoneos-arm64/' control
+          fi
           if [ -n "$MAKE_SCHEME" ]; then
             make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="$MAKE_SCHEME" 2>&1 | tee "build-${BUILD_LABEL}.log"
           else
