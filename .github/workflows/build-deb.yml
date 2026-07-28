@@ -1,4 +1,4 @@
-name: Build Rootless Deb
+name: Build Debs
 
 on:
   push:
@@ -7,8 +7,19 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-rootless:
+  build:
+    name: Build ${{ matrix.label }} deb
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: rootless
+            make_scheme: rootless
+            artifact: ajie-rootless-deb
+          - label: rootful
+            make_scheme: ""
+            artifact: ajie-rootful-deb
 
     steps:
       - name: Checkout
@@ -35,24 +46,36 @@ jobs:
           bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)"
           echo "THEOS=${THEOS}" >> "$GITHUB_ENV"
 
-      - name: Build rootless deb
+      - name: Build ${{ matrix.label }} deb
         env:
           THEOS: ${{ env.THEOS }}
+          MAKE_SCHEME: ${{ matrix.make_scheme }}
+          BUILD_LABEL: ${{ matrix.label }}
         run: |
-          set -o pipefail
+          set -euo pipefail
           make clean
-          make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless 2>&1 | tee build-rootless.log
+          if [ -n "$MAKE_SCHEME" ]; then
+            make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="$MAKE_SCHEME" 2>&1 | tee "build-${BUILD_LABEL}.log"
+          else
+            make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME= 2>&1 | tee "build-${BUILD_LABEL}.log"
+          fi
           mkdir -p output
-          find . -name "*.deb" -path "*packages*" -exec cp {} output/ \;
+          find packages -type f -name "*.deb" -print -exec cp {} output/ \;
           for f in output/*.deb; do
-            [ -f "$f" ] && mv "$f" "${f%.deb}-rootless.deb"
+            [ -f "$f" ] || continue
+            base="${f%.deb}"
+            case "$base" in
+              *-"$BUILD_LABEL") ;;
+              *) mv "$f" "${base}-${BUILD_LABEL}.deb" ;;
+            esac
           done
+          ls -lah output
 
-      - name: Upload rootless deb artifact
+      - name: Upload ${{ matrix.label }} deb artifact
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ajie-rootless-deb
+          name: ${{ matrix.artifact }}
           path: |
-            build-rootless.log
+            build-${{ matrix.label }}.log
             output/*.deb
