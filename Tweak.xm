@@ -33,7 +33,7 @@ static NSString * const kSHPDefaultsRestCountKey = @"shp.rebuild.restCount";
 static NSString * const kSHPDefaultsRestMinutesKey = @"shp.rebuild.restMinutes";
 static NSString * const kSHPDefaultsLastRestSuccessCountKey = @"shp.rebuild.lastRestSuccessCount";
 static NSString * const kSHPDefaultsNoJumpKey = @"shp.rebuild.noJump";
-static BOOL const kSHPEnableShopeeSpecificHooks = NO;
+static BOOL const kSHPEnableShopeeSpecificHooks = YES;
 static BOOL SHPGenericHooksInstalled = NO;
 static BOOL SHPShopeeSpecificHooksInstalled = NO;
 
@@ -605,10 +605,44 @@ static BOOL SHPShouldSkipDirectRequestHeader(NSString *key, BOOL skipCookie) {
             @"accept-encoding",
             @"if-none-match",
             @"if-modified-since",
-            @"range"
+            @"range",
+            @"accept",
+            @"accept-language",
+            @"user-agent",
+            @"origin",
+            @"referer",
+            @"x-requested-with",
+            @"x-api-source",
+            @"sec-fetch-dest",
+            @"sec-fetch-mode",
+            @"sec-fetch-site",
+            @"sec-fetch-user",
+            @"cache-control",
+            @"pragma",
+            @"af-ac-enc-dat",
+            @"x-sap-ri",
+            @"x-sap-sec",
+            @"x-sap-access-f",
+            @"x-sap-access-s",
+            @"x-sap-access-t",
+            @"x-sap-signature",
+            @"x-shopee-security",
+            @"x-request-signature",
+            @"x-api-signature",
+            @"sz-token",
+            @"x-sz-token"
         ]];
     });
     return [baseSkippedHeaders containsObject:lower] || (skipCookie && [lower isEqualToString:@"cookie"]);
+}
+
+static NSString *SHPDirectWebUserAgent(void) {
+    return @"Mozilla/5.0 (iPhone; CPU iPhone OS 16_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1";
+}
+
+static BOOL SHPURLLooksLikePCPDP(NSURL *url) {
+    NSString *absolute = url.absoluteString.lowercaseString ?: @"";
+    return [absolute containsString:@"/api/v4/pdp/get_pc"] || [absolute containsString:@"/api/v4/pdp/get_rw"];
 }
 
 static NSString *SHPRewritePDPURLForTask(NSString *templateURL, NSString *shopID, NSString *itemID) {
@@ -2090,6 +2124,7 @@ static NSData *SHPGzipData(NSData *data) {
 
 - (void)installCaptureHooksIfNeeded {
     if (SHPGenericHooksInstalled) {
+        [self installShopeeSpecificHooksIfNeeded];
         return;
     }
 
@@ -2108,6 +2143,7 @@ static NSData *SHPGzipData(NSData *data) {
         }
 
         [self appendLog:@"Hook 已安装"];
+        [self installShopeeSpecificHooksIfNeeded];
     } @catch (NSException *exception) {
         SHPGenericHooksInstalled = NO;
         [self appendLog:[NSString stringWithFormat:@"Hook异常:%@", exception.reason ?: exception.description]];
@@ -2876,6 +2912,15 @@ static NSData *SHPGzipData(NSData *data) {
 
 - (BOOL)handleNoDataCaptureWithMessage:(NSString *)message currentItemID:(NSString *)currentItemID {
     (void)currentItemID;
+    BOOL directHTTP403 = [message containsString:@"直连"] && [message containsString:@"HTTP=403"];
+    if (directHTTP403) {
+        [self appendLog:[NSString stringWithFormat:@"%@（上下文403，不计入风控）", message]];
+        if (self.isRunning) {
+            [self finishCurrentTaskAndContinueWithSuccess:NO reason:@"直连403，跳过"];
+        }
+        return NO;
+    }
+
     self.consecutivePDPFailures += 1;
     [self appendLog:[NSString stringWithFormat:@"%@（连续%ld次）", message, (long)self.consecutivePDPFailures]];
     if (self.consecutivePDPFailures >= 2) {
@@ -3294,13 +3339,14 @@ static NSData *SHPGzipData(NSData *data) {
     NSString *contextPDP = SHPRewritePDPURLForTask(self.lastPDPRequestURLString, shopID, itemID);
     [self addDirectPDPURLCandidate:contextPDP toArray:candidates seen:seen];
 
+    [self addDirectPDPURLCandidate:SHPBuildPDPMobileURL(shopID, itemID) toArray:candidates seen:seen];
+
     NSString *taskPDP = SHPRewritePDPURLForTask(self.currentTask.pdpURL, shopID, itemID);
     if (!taskPDP.length && [self.currentTask.pdpURL containsString:@"/api/v4/pdp/"]) {
         taskPDP = self.currentTask.pdpURL;
     }
     [self addDirectPDPURLCandidate:taskPDP toArray:candidates seen:seen];
 
-    [self addDirectPDPURLCandidate:SHPBuildPDPMobileURL(shopID, itemID) toArray:candidates seen:seen];
     [self addDirectPDPURLCandidate:SHPBuildPDPURL(shopID, itemID) toArray:candidates seen:seen];
 
     return candidates.copy;
@@ -3317,51 +3363,75 @@ static NSData *SHPGzipData(NSData *data) {
         [request setValue:value forHTTPHeaderField:key];
     }
 
-    SHPSetHeaderIfMissing(request, @"Accept", @"application/json, text/plain, */*");
-    SHPSetHeaderIfMissing(request, @"Accept-Language", @"zh-TW,zh-Hant;q=0.9,en;q=0.8");
-
-    BOOL hasContextReferer = SHPHeaderValueForKey(contextHeaders, @"Referer").length > 0;
-    BOOL hasContextOrigin = SHPHeaderValueForKey(contextHeaders, @"Origin").length > 0;
-    if (hasContextReferer || hasContextOrigin) {
-        NSString *referer = self.currentTask.productURL;
-        if (!referer.length) {
-            referer = SHPBuildProductURL(self.currentTask.shopID, self.currentTask.itemID);
-        }
-        if (referer.length && ![request valueForHTTPHeaderField:@"Referer"].length) {
-            [request setValue:referer forHTTPHeaderField:@"Referer"];
-        }
+    BOOL pcPDP = SHPURLLooksLikePCPDP(url);
+    NSString *referer = self.currentTask.productURL;
+    if (!referer.length) {
+        referer = SHPBuildProductURL(self.currentTask.shopID, self.currentTask.itemID);
+    }
+    if (!referer.length) {
+        referer = @"https://shopee.tw/";
     }
 
-    if (!SHPHeaderValueForKey(contextHeaders, @"Cookie").length && ![request valueForHTTPHeaderField:@"Cookie"].length) {
-        NSMutableArray<NSHTTPCookie *> *cookies = [NSMutableArray array];
-        NSHTTPCookieStorage *cookieStorage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
-        NSArray<NSHTTPCookie *> *urlCookies = [cookieStorage cookiesForURL:url];
-        if (urlCookies.count) {
-            [cookies addObjectsFromArray:urlCookies];
-        }
-        NSURL *baseURL = [NSURL URLWithString:@"https://shopee.tw/"];
-        NSArray<NSHTTPCookie *> *baseCookies = [cookieStorage cookiesForURL:baseURL];
-        for (NSHTTPCookie *cookie in baseCookies) {
-            BOOL exists = NO;
-            for (NSHTTPCookie *existing in cookies) {
-                if ([existing.name isEqualToString:cookie.name] &&
-                    [existing.domain isEqualToString:cookie.domain] &&
-                    [existing.path isEqualToString:cookie.path]) {
-                    exists = YES;
-                    break;
-                }
+    [request setValue:@"application/json, text/plain, */*" forHTTPHeaderField:@"Accept"];
+    [request setValue:@"zh-TW,zh-Hant;q=0.9,en;q=0.8" forHTTPHeaderField:@"Accept-Language"];
+    [request setValue:SHPDirectWebUserAgent() forHTTPHeaderField:@"User-Agent"];
+    [request setValue:@"https://shopee.tw" forHTTPHeaderField:@"Origin"];
+    [request setValue:referer forHTTPHeaderField:@"Referer"];
+    [request setValue:@"XMLHttpRequest" forHTTPHeaderField:@"X-Requested-With"];
+    [request setValue:(pcPDP ? @"pc" : @"rn") forHTTPHeaderField:@"X-API-SOURCE"];
+    [request setValue:@"no-cache" forHTTPHeaderField:@"Cache-Control"];
+    [request setValue:@"no-cache" forHTTPHeaderField:@"Pragma"];
+    [request setValue:@"same-origin" forHTTPHeaderField:@"Sec-Fetch-Site"];
+    [request setValue:@"cors" forHTTPHeaderField:@"Sec-Fetch-Mode"];
+    [request setValue:@"empty" forHTTPHeaderField:@"Sec-Fetch-Dest"];
+
+    NSMutableArray<NSString *> *cookieParts = [NSMutableArray array];
+    NSMutableSet<NSString *> *cookieNames = [NSMutableSet set];
+    void (^appendCookieHeader)(NSString *) = ^(NSString *cookieHeader) {
+        for (NSString *part in [cookieHeader componentsSeparatedByString:@";"]) {
+            NSString *trimmed = [part stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            NSRange eq = [trimmed rangeOfString:@"="];
+            if (!trimmed.length || eq.location == NSNotFound) {
+                continue;
             }
-            if (!exists) {
-                [cookies addObject:cookie];
+            NSString *name = [[trimmed substringToIndex:eq.location] lowercaseString];
+            if (!name.length || [cookieNames containsObject:name]) {
+                continue;
+            }
+            [cookieNames addObject:name];
+            [cookieParts addObject:trimmed];
+        }
+    };
+    appendCookieHeader([request valueForHTTPHeaderField:@"Cookie"]);
+
+    NSMutableArray<NSHTTPCookie *> *cookies = [NSMutableArray array];
+    NSHTTPCookieStorage *cookieStorage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+    NSArray<NSHTTPCookie *> *urlCookies = [cookieStorage cookiesForURL:url];
+    if (urlCookies.count) {
+        [cookies addObjectsFromArray:urlCookies];
+    }
+    NSURL *baseURL = [NSURL URLWithString:@"https://shopee.tw/"];
+    NSArray<NSHTTPCookie *> *baseCookies = [cookieStorage cookiesForURL:baseURL];
+    for (NSHTTPCookie *cookie in baseCookies) {
+        BOOL exists = NO;
+        for (NSHTTPCookie *existing in cookies) {
+            if ([existing.name isEqualToString:cookie.name] &&
+                [existing.domain isEqualToString:cookie.domain] &&
+                [existing.path isEqualToString:cookie.path]) {
+                exists = YES;
+                break;
             }
         }
-        if (cookies.count) {
-            NSDictionary<NSString *, NSString *> *cookieHeaders = [NSHTTPCookie requestHeaderFieldsWithCookies:cookies];
-            NSString *cookieHeader = cookieHeaders[@"Cookie"];
-            if (cookieHeader.length) {
-                [request setValue:cookieHeader forHTTPHeaderField:@"Cookie"];
-            }
+        if (!exists) {
+            [cookies addObject:cookie];
         }
+    }
+    if (cookies.count) {
+        NSDictionary<NSString *, NSString *> *cookieHeaders = [NSHTTPCookie requestHeaderFieldsWithCookies:cookies];
+        appendCookieHeader(cookieHeaders[@"Cookie"]);
+    }
+    if (cookieParts.count) {
+        [request setValue:[cookieParts componentsJoinedByString:@"; "] forHTTPHeaderField:@"Cookie"];
     }
 }
 
@@ -3401,6 +3471,8 @@ static NSData *SHPGzipData(NSData *data) {
     request.HTTPMethod = @"GET";
     request.HTTPShouldHandleCookies = YES;
     [self applyShopeeContextToRequest:request targetURL:url];
+    BOOL requestHasCookie = [request valueForHTTPHeaderField:@"Cookie"].length > 0;
+    NSUInteger requestHeaderCount = request.allHTTPHeaderFields.count;
 
     NSURLSession *directSession = [self sessionForDirectShopeeRequest] ?: self.session;
     NSURLSessionDataTask *task = [directSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
@@ -3412,7 +3484,8 @@ static NSData *SHPGzipData(NSData *data) {
         NSString *reason = error.localizedDescription;
         BOOL badStatus = statusCode > 0 && (statusCode < 200 || statusCode >= 300);
         if (!reason.length && badStatus) {
-            reason = [NSString stringWithFormat:@"HTTP=%ld", (long)statusCode];
+            NSString *pathName = url.path.lastPathComponent ?: @"api";
+            reason = [NSString stringWithFormat:@"HTTP=%ld %@ ck=%@", (long)statusCode, pathName, (requestHasCookie ? @"Y" : @"N")];
         }
         if (!reason.length && !data.length) {
             reason = @"无数据";
@@ -3438,7 +3511,7 @@ static NSData *SHPGzipData(NSData *data) {
                     return;
                 }
                 if (index + 1 < urlStrings.count) {
-                    [self appendLog:[NSString stringWithFormat:@"直连%@，换上下文重试%lu/%lu", reason ?: @"失败", (unsigned long)(index + 2), (unsigned long)urlStrings.count]];
+                    [self appendLog:[NSString stringWithFormat:@"直连%@ h=%lu，换上下文重试%lu/%lu", reason ?: @"失败", (unsigned long)requestHeaderCount, (unsigned long)(index + 2), (unsigned long)urlStrings.count]];
                     [self performDirectPDPRequestWithURLs:urlStrings index:index + 1 currentItemID:currentItemID lastError:reason];
                 } else {
                     self.waitingForPDP = NO;
@@ -3485,9 +3558,10 @@ static NSData *SHPGzipData(NSData *data) {
 
     self.waitingForPDP = YES;
     self.directFetchInProgress = YES;
+    BOOL hasHeaderCookie = SHPHeaderValueForKey(self.lastShopeeHeaders, @"Cookie").length > 0;
     NSString *contextText = [NSString stringWithFormat:@"%@/%@",
         self.lastShopeeSessionConfiguration ? @"App\u4f1a\u8bdd" : @"\u9ed8\u8ba4\u4f1a\u8bdd",
-        self.lastShopeeHeaders.count ? @"\u6709\u8bf7\u6c42\u5934" : @"\u7b49\u8bf7\u6c42\u5934"];
+        self.lastShopeeHeaders.count ? (hasHeaderCookie ? @"\u6709Cookie" : @"\u6709\u8bf7\u6c42\u5934") : @"\u7b49\u8bf7\u6c42\u5934"];
     [self appendLog:[NSString stringWithFormat:@"不跳转直连获取数据(%@)", contextText]];
     [self performDirectPDPRequestWithURLs:urlStrings index:0 currentItemID:currentItemID lastError:nil];
 
