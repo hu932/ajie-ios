@@ -32,6 +32,7 @@ static NSString * const kSHPDefaultsRestEnabledKey = @"shp.rebuild.restEnabled";
 static NSString * const kSHPDefaultsRestCountKey = @"shp.rebuild.restCount";
 static NSString * const kSHPDefaultsRestMinutesKey = @"shp.rebuild.restMinutes";
 static NSString * const kSHPDefaultsLastRestSuccessCountKey = @"shp.rebuild.lastRestSuccessCount";
+static NSString * const kSHPDefaultsNoJumpKey = @"shp.rebuild.noJump";
 static BOOL const kSHPEnableShopeeSpecificHooks = NO;
 static BOOL SHPGenericHooksInstalled = NO;
 static BOOL SHPShopeeSpecificHooksInstalled = NO;
@@ -755,6 +756,7 @@ static NSData *SHPGzipData(NSData *data) {
 @property (nonatomic, strong) UIButton *startTaskButton;
 @property (nonatomic, strong) UIButton *resetCountButton;
 @property (nonatomic, strong) UIButton *miniModeButton;
+@property (nonatomic, strong) UIButton *noJumpButton;
 @property (nonatomic, strong) UIButton *restModeButton;
 @property (nonatomic, strong) UITextField *restCountField;
 @property (nonatomic, strong) UITextField *restMinutesField;
@@ -780,6 +782,7 @@ static NSData *SHPGzipData(NSData *data) {
 @property (nonatomic, assign) BOOL waitingForPDP;
 @property (nonatomic, assign) BOOL hasBootstrappedSession;
 @property (nonatomic, assign) BOOL isMiniMode;
+@property (nonatomic, assign) BOOL noJumpEnabled;
 @property (nonatomic, assign) BOOL isRestModeEnabled;
 @property (nonatomic, assign) BOOL isResting;
 @property (nonatomic, assign) NSInteger lastRestSuccessCount;
@@ -800,6 +803,7 @@ static NSData *SHPGzipData(NSData *data) {
 - (void)inspectCapturedData:(NSData *)data sourceURLString:(NSString *)urlString;
 - (void)inspectResponseData:(NSData *)data response:(NSURLResponse *)response request:(NSURLRequest *)request error:(NSError *)error;
 - (void)inspectParsedJSONObject:(id)object rawData:(NSData *)rawData;
+- (void)requestCurrentTaskDirectly;
 - (BOOL)handleNoDataCaptureWithMessage:(NSString *)message currentItemID:(NSString *)currentItemID;
 - (void)handleRiskControlDetectedWithMessage:(NSString *)message;
 @end
@@ -871,6 +875,7 @@ static NSData *SHPGzipData(NSData *data) {
     self.isCollapsed = [SHPPreferencesCopyValue(kSHPDefaultsCollapsedKey) boolValue];
     self.successCount = [SHPPreferencesCopyValue(kSHPDefaultsSuccessCountKey) integerValue];
     self.isMiniMode = [SHPPreferencesCopyValue(kSHPDefaultsMiniModeKey) boolValue];
+    self.noJumpEnabled = [SHPPreferencesCopyValue(kSHPDefaultsNoJumpKey) boolValue];
     self.isRestModeEnabled = [SHPPreferencesCopyValue(kSHPDefaultsRestEnabledKey) boolValue];
     self.lastRestSuccessCount = [SHPPreferencesCopyValue(kSHPDefaultsLastRestSuccessCountKey) integerValue];
     self.currentTask = [SHPTask taskFromDictionary:SHPPreferencesCopyValue(kSHPDefaultsCurrentTaskKey)];
@@ -883,6 +888,7 @@ static NSData *SHPGzipData(NSData *data) {
     SHPPreferencesSetValue(kSHPDefaultsRunningKey, @(self.isRunning));
     SHPPreferencesSetValue(kSHPDefaultsCollapsedKey, @(self.isCollapsed));
     SHPPreferencesSetValue(kSHPDefaultsMiniModeKey, @(self.isMiniMode));
+    SHPPreferencesSetValue(kSHPDefaultsNoJumpKey, @(self.noJumpEnabled));
     SHPPreferencesSetValue(kSHPDefaultsRestEnabledKey, @(self.isRestModeEnabled));
     SHPPreferencesSetValue(kSHPDefaultsLastRestSuccessCountKey, @(self.lastRestSuccessCount));
     SHPPreferencesSetValue(kSHPDefaultsSuccessCountKey, @(self.successCount));
@@ -1149,17 +1155,32 @@ static NSData *SHPGzipData(NSData *data) {
     [self.panelView addSubview:self.startTaskButton];
 
     self.resetCountButton = [self makeButtonWithTitle:@"重置计数" color:[UIColor colorWithRed:0.37 green:0.39 blue:0.45 alpha:1.0]];
+    self.resetCountButton.titleLabel.adjustsFontSizeToFitWidth = YES;
+    self.resetCountButton.titleLabel.minimumScaleFactor = 0.72;
     [self.resetCountButton addTarget:self action:@selector(resetCountButtonTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.panelView addSubview:self.resetCountButton];
 
     self.miniModeButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.miniModeButton.backgroundColor = [UIColor colorWithRed:0.14 green:0.18 blue:0.26 alpha:1.0];
     self.miniModeButton.titleLabel.font = [UIFont systemFontOfSize:13.0];
+    self.miniModeButton.titleLabel.adjustsFontSizeToFitWidth = YES;
+    self.miniModeButton.titleLabel.minimumScaleFactor = 0.72;
     self.miniModeButton.layer.cornerRadius = 10.0;
     self.miniModeButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
     self.miniModeButton.contentEdgeInsets = UIEdgeInsetsMake(0.0, 10.0, 0.0, 0.0);
     [self.miniModeButton addTarget:self action:@selector(toggleMiniMode) forControlEvents:UIControlEventTouchUpInside];
     [self.panelView addSubview:self.miniModeButton];
+
+    self.noJumpButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.noJumpButton.backgroundColor = [UIColor colorWithRed:0.14 green:0.18 blue:0.26 alpha:1.0];
+    self.noJumpButton.titleLabel.font = [UIFont systemFontOfSize:13.0];
+    self.noJumpButton.titleLabel.adjustsFontSizeToFitWidth = YES;
+    self.noJumpButton.titleLabel.minimumScaleFactor = 0.72;
+    self.noJumpButton.layer.cornerRadius = 10.0;
+    self.noJumpButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    self.noJumpButton.contentEdgeInsets = UIEdgeInsetsMake(0.0, 8.0, 0.0, 0.0);
+    [self.noJumpButton addTarget:self action:@selector(toggleNoJumpMode) forControlEvents:UIControlEventTouchUpInside];
+    [self.panelView addSubview:self.noJumpButton];
 
     self.restModeButton = [UIButton buttonWithType:UIButtonTypeSystem];
     self.restModeButton.backgroundColor = [UIColor colorWithRed:0.14 green:0.18 blue:0.26 alpha:1.0];
@@ -1347,8 +1368,11 @@ static NSData *SHPGzipData(NSData *data) {
     self.passwordField.frame = CGRectMake(padding, 172.0, fieldWidth, 36.0);
     self.startTaskButton.frame = CGRectMake(CGRectGetMaxX(self.usernameField.frame) + padding, 128.0, squareSize, squareSize);
     self.intervalField.frame = CGRectMake(padding, 220.0, panelSize.width - padding * 2.0, 36.0);
-    self.resetCountButton.frame = CGRectMake(padding, 264.0, (panelSize.width - padding * 3.0) * 0.5, 36.0);
-    self.miniModeButton.frame = CGRectMake(CGRectGetMaxX(self.resetCountButton.frame) + padding, 264.0, panelSize.width - CGRectGetMaxX(self.resetCountButton.frame) - padding * 2.0, 36.0);
+    CGFloat optionGap = 8.0;
+    CGFloat optionWidth = (panelSize.width - padding * 2.0 - optionGap * 2.0) / 3.0;
+    self.resetCountButton.frame = CGRectMake(padding, 264.0, optionWidth, 36.0);
+    self.miniModeButton.frame = CGRectMake(CGRectGetMaxX(self.resetCountButton.frame) + optionGap, 264.0, optionWidth, 36.0);
+    self.noJumpButton.frame = CGRectMake(CGRectGetMaxX(self.miniModeButton.frame) + optionGap, 264.0, panelSize.width - CGRectGetMaxX(self.miniModeButton.frame) - optionGap - padding, 36.0);
     CGFloat restY = 308.0;
     CGFloat restGap = 8.0;
     CGFloat restButtonWidth = MAX(92.0, panelSize.width - padding * 2.0 - restGap * 2.0 - 116.0);
@@ -1420,6 +1444,10 @@ static NSData *SHPGzipData(NSData *data) {
         NSString *miniTitle = self.isMiniMode ? @"☑ 小窗模式" : @"☐ 小窗模式";
         [self.miniModeButton setTitle:miniTitle forState:UIControlStateNormal];
         [self.miniModeButton setTitleColor:(self.isMiniMode ? [UIColor colorWithRed:0.46 green:0.89 blue:0.86 alpha:1.0] : [UIColor colorWithRed:0.55 green:0.62 blue:0.70 alpha:1.0]) forState:UIControlStateNormal];
+
+        NSString *noJumpTitle = self.noJumpEnabled ? @"☑ 不跳转" : @"☐ 不跳转";
+        [self.noJumpButton setTitle:noJumpTitle forState:UIControlStateNormal];
+        [self.noJumpButton setTitleColor:(self.noJumpEnabled ? [UIColor colorWithRed:0.46 green:0.89 blue:0.86 alpha:1.0] : [UIColor colorWithRed:0.55 green:0.62 blue:0.70 alpha:1.0]) forState:UIControlStateNormal];
 
         if (self.isResting) {
             if (self.nextFireDate) {
@@ -1674,6 +1702,13 @@ static NSData *SHPGzipData(NSData *data) {
     self.isMiniMode = !self.isMiniMode;
     [self persistDefaults];
     [self refreshUI];
+}
+
+- (void)toggleNoJumpMode {
+    self.noJumpEnabled = !self.noJumpEnabled;
+    [self persistDefaults];
+    [self refreshUI];
+    [self appendLog:(self.noJumpEnabled ? @"已开启不跳转" : @"已关闭不跳转")];
 }
 
 - (void)toggleRestMode {
@@ -2928,6 +2963,139 @@ static NSData *SHPGzipData(NSData *data) {
     return NO;
 }
 
+- (NSString *)directPDPURLStringForCurrentTask {
+    if (!self.currentTask) {
+        return nil;
+    }
+
+    NSString *urlString = self.currentTask.pdpURL;
+    if (![urlString containsString:@"/api/v4/pdp/"]) {
+        urlString = SHPBuildPDPURL(self.currentTask.shopID, self.currentTask.itemID);
+    }
+    return urlString;
+}
+
+- (void)requestCurrentTaskDirectly {
+    if (![NSThread isMainThread]) {
+        SHPDispatchOnMainThread(^{
+            [self requestCurrentTaskDirectly];
+        });
+        return;
+    }
+
+    if (!self.currentTask) {
+        [self appendLog:@"没有待获取的任务"];
+        return;
+    }
+
+    NSString *urlString = [self directPDPURLStringForCurrentTask];
+    NSURL *url = [NSURL URLWithString:urlString];
+    NSString *currentItemID = self.currentTask.itemID;
+    if (!url || !urlString.length) {
+        [self appendLog:@"不跳转失败:无PDP URL"];
+        [self handleNoDataCaptureWithMessage:@"直连获取数据失败" currentItemID:currentItemID];
+        return;
+    }
+
+    self.waitingForPDP = YES;
+    [self appendLog:@"不跳转直连获取数据"];
+
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15.0];
+    request.HTTPMethod = @"GET";
+    request.HTTPShouldHandleCookies = YES;
+    [request setValue:@"application/json, text/plain, */*" forHTTPHeaderField:@"Accept"];
+    [request setValue:@"zh-TW,zh-Hant;q=0.9,en;q=0.8" forHTTPHeaderField:@"Accept-Language"];
+    [request setValue:@"https://shopee.tw" forHTTPHeaderField:@"Origin"];
+    [request setValue:@"pc" forHTTPHeaderField:@"x-api-source"];
+    [request setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1" forHTTPHeaderField:@"User-Agent"];
+
+    NSString *referer = self.currentTask.productURL;
+    if (!referer.length) {
+        referer = SHPBuildProductURL(self.currentTask.shopID, self.currentTask.itemID);
+    }
+    if (referer.length) {
+        [request setValue:referer forHTTPHeaderField:@"Referer"];
+    }
+
+    NSMutableArray<NSHTTPCookie *> *cookies = [NSMutableArray array];
+    NSHTTPCookieStorage *cookieStorage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
+    NSArray<NSHTTPCookie *> *urlCookies = [cookieStorage cookiesForURL:url];
+    if (urlCookies.count) {
+        [cookies addObjectsFromArray:urlCookies];
+    }
+    NSURL *baseURL = [NSURL URLWithString:@"https://shopee.tw/"];
+    NSArray<NSHTTPCookie *> *baseCookies = [cookieStorage cookiesForURL:baseURL];
+    for (NSHTTPCookie *cookie in baseCookies) {
+        BOOL exists = NO;
+        for (NSHTTPCookie *existing in cookies) {
+            if ([existing.name isEqualToString:cookie.name] &&
+                [existing.domain isEqualToString:cookie.domain] &&
+                [existing.path isEqualToString:cookie.path]) {
+                exists = YES;
+                break;
+            }
+        }
+        if (!exists) {
+            [cookies addObject:cookie];
+        }
+    }
+    if (cookies.count) {
+        NSDictionary<NSString *, NSString *> *cookieHeaders = [NSHTTPCookie requestHeaderFieldsWithCookies:cookies];
+        NSString *cookieHeader = cookieHeaders[@"Cookie"];
+        if (cookieHeader.length) {
+            [request setValue:cookieHeader forHTTPHeaderField:@"Cookie"];
+        }
+    }
+
+    NSURLSessionDataTask *task = [self.session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger statusCode = 0;
+        if ([response isKindOfClass:[NSHTTPURLResponse class]]) {
+            statusCode = ((NSHTTPURLResponse *)response).statusCode;
+        }
+
+        BOOL badStatus = statusCode > 0 && (statusCode < 200 || statusCode >= 300);
+        if (error || badStatus || !data.length) {
+            NSString *reason = error.localizedDescription;
+            if (!reason.length && badStatus) {
+                reason = [NSString stringWithFormat:@"HTTP=%ld", (long)statusCode];
+            }
+            if (!reason.length) {
+                reason = @"无数据";
+            }
+            SHPDispatchOnMainThread(^{
+                if (!self.waitingForPDP || !self.currentTask) {
+                    return;
+                }
+                if (currentItemID.length && ![self.currentTask.itemID isEqualToString:currentItemID]) {
+                    return;
+                }
+                self.waitingForPDP = NO;
+                [self handleNoDataCaptureWithMessage:[NSString stringWithFormat:@"直连获取数据失败:%@", reason] currentItemID:currentItemID];
+            });
+            return;
+        }
+
+        NSString *sourceURLString = response.URL.absoluteString.length ? response.URL.absoluteString : urlString;
+        if (![sourceURLString containsString:@"/api/v4/pdp/"]) {
+            sourceURLString = urlString;
+        }
+        [self inspectCapturedData:data sourceURLString:sourceURLString];
+    }];
+    [task resume];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!self.waitingForPDP || self.submittingCurrentTask || !self.currentTask) {
+            return;
+        }
+        if (currentItemID.length && ![self.currentTask.itemID isEqualToString:currentItemID]) {
+            return;
+        }
+        if ([self handleNoDataCaptureWithMessage:@"直连获取数据超时" currentItemID:currentItemID]) {
+            return;
+        }
+    });
+}
+
 - (void)openCurrentTask {
     if (![NSThread isMainThread]) {
         SHPDispatchOnMainThread(^{
@@ -2938,6 +3106,11 @@ static NSData *SHPGzipData(NSData *data) {
 
     if (!self.currentTask) {
         [self appendLog:@"没有待打开的任务"];
+        return;
+    }
+
+    if (self.noJumpEnabled) {
+        [self requestCurrentTaskDirectly];
         return;
     }
 
