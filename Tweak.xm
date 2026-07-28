@@ -47,6 +47,7 @@ static void SHPInstallShopeeSpecificHooks(void);
 static NSDictionary *SHPDictionaryValue(id object);
 static NSString *SHPStringValue(id object);
 static NSString *SHPJSONStringFromObject(id object);
+static BOOL SHPIsReplayUsefulHTTPHeader(NSString *key);
 
 static NSString *SHPStringFromMaskedBytes(const unsigned char *bytes, NSUInteger length, unsigned char mask) {
     NSMutableData *data = [NSMutableData dataWithLength:length];
@@ -528,7 +529,7 @@ static NSDictionary<NSString *, NSString *> *SHPStringHeaderDictionary(id header
     for (id rawKey in headers) {
         NSString *key = SHPStringValue(rawKey);
         NSString *value = SHPStringValue(headers[rawKey]);
-        if (key.length && value.length) {
+        if (key.length && value.length && SHPIsReplayUsefulHTTPHeader(key)) {
             result[key] = value;
         }
     }
@@ -583,6 +584,20 @@ static NSString *SHPHeaderValueForKey(NSDictionary<NSString *, NSString *> *head
     return nil;
 }
 
+static BOOL SHPHTTPHeaderNameLooksValid(NSString *key) {
+    if (!key.length || key.length > 96) {
+        return NO;
+    }
+    static NSCharacterSet *invalidSet;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSMutableCharacterSet *allowed = [NSMutableCharacterSet characterSetWithCharactersInString:@"!#$%&'*+-.^_`|~"];
+        [allowed formUnionWithCharacterSet:[NSCharacterSet alphanumericCharacterSet]];
+        invalidSet = [[allowed invertedSet] copy];
+    });
+    return [key rangeOfCharacterFromSet:invalidSet].location == NSNotFound;
+}
+
 static BOOL SHPIsReplayUnsafeHTTPHeader(NSString *key) {
     NSString *lower = key.lowercaseString ?: @"";
     if (!lower.length) {
@@ -603,6 +618,30 @@ static BOOL SHPIsReplayUnsafeHTTPHeader(NSString *key) {
            [lower isEqualToString:@"range"] ||
            [lower hasPrefix:@":"] ||
            [lower hasPrefix:@"proxy-"];
+}
+
+static BOOL SHPIsReplayUsefulHTTPHeader(NSString *key) {
+    if (!SHPHTTPHeaderNameLooksValid(key) || SHPIsReplayUnsafeHTTPHeader(key)) {
+        return NO;
+    }
+    NSString *lower = key.lowercaseString ?: @"";
+    if ([lower isEqualToString:@"accept"] ||
+        [lower isEqualToString:@"accept-language"] ||
+        [lower isEqualToString:@"authorization"] ||
+        [lower isEqualToString:@"content-type"] ||
+        [lower isEqualToString:@"cookie"] ||
+        [lower isEqualToString:@"origin"] ||
+        [lower isEqualToString:@"referer"] ||
+        [lower isEqualToString:@"user-agent"]) {
+        return YES;
+    }
+    return [lower hasPrefix:@"x-"] ||
+           [lower hasPrefix:@"af-"] ||
+           [lower hasPrefix:@"sz-"] ||
+           [lower hasPrefix:@"shopee-"] ||
+           [lower hasPrefix:@"client-"] ||
+           [lower hasPrefix:@"app-"] ||
+           [lower hasPrefix:@"device-"];
 }
 
 static void SHPSetHeaderIfAbsent(NSMutableURLRequest *request, NSString *key, NSString *value) {
@@ -3443,7 +3482,7 @@ static NSData *SHPGzipData(NSData *data) {
 
     for (NSString *key in contextHeaders) {
         NSString *value = contextHeaders[key];
-        if (!key.length || !value.length || SHPIsReplayUnsafeHTTPHeader(key)) {
+        if (!key.length || !value.length || !SHPIsReplayUsefulHTTPHeader(key)) {
             continue;
         }
         if ([key caseInsensitiveCompare:@"Cookie"] == NSOrderedSame ||
