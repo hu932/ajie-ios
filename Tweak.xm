@@ -580,15 +580,6 @@ static NSString *SHPHeaderValueForKey(NSDictionary<NSString *, NSString *> *head
     return nil;
 }
 
-static void SHPSetHeaderIfMissing(NSMutableURLRequest *request, NSString *key, NSString *value) {
-    if (!request || !key.length || !value.length) {
-        return;
-    }
-    if (![request valueForHTTPHeaderField:key].length) {
-        [request setValue:value forHTTPHeaderField:key];
-    }
-}
-
 static BOOL SHPShouldSkipDirectRequestHeader(NSString *key, BOOL skipCookie) {
     NSString *lower = key.lowercaseString;
     if (!lower.length || [lower hasPrefix:@":"]) {
