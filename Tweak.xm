@@ -4052,7 +4052,10 @@ static NSURLSession *SHPSessionWithConfigDelegateHook(id self, SEL _cmd, NSURLSe
         } @catch (__unused NSException *e) {}
 
         dispatch_async(dispatch_get_main_queue(), ^{
-            [[SHPPluginController shared] start];
+            id controller = SHPSharedPluginController();
+            if (controller) {
+                ((void (*)(id, SEL))objc_msgSend)(controller, @selector(start));
+            }
         });
     }
 }
