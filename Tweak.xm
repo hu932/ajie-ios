@@ -691,6 +691,21 @@ static BOOL SHPIsTransientPDPNoDataObject(id object) {
     return [error isEqualToString:@"266900002"] || [message containsString:@"266900002"];
 }
 
+
+static BOOL SHPIsVerifyRequiredPDPObject(id object) {
+    if (!object || object == [NSNull null]) {
+        return NO;
+    }
+    NSString *raw = SHPJSONStringFromObject(object) ?: SHPStringValue(object) ?: @"";
+    if ([raw containsString:@"90309999"] || [raw.lowercaseString containsString:@"verify"] || [raw.lowercaseString containsString:@"captcha"]) {
+        return YES;
+    }
+    NSDictionary *dict = SHPDictionaryValue(object);
+    NSString *error = SHPStringValue(dict[@"error"]) ?: SHPStringValue(dict[@"code"]);
+    NSString *message = SHPStringValue(dict[@"message"]) ?: SHPStringValue(dict[@"msg"]) ?: SHPStringValue(dict[@"error_msg"]);
+    return [error isEqualToString:@"90309999"] || [message containsString:@"90309999"] || [message.lowercaseString containsString:@"verify"] || [message.lowercaseString containsString:@"captcha"];
+}
+
 static NSString *SHPRewritePDPURLForTask(NSString *templateURL, NSString *shopID, NSString *itemID) {
     if (!templateURL.length || !shopID.length || !itemID.length || ![templateURL containsString:@"/api/v4/pdp/"]) {
         return nil;
@@ -1060,6 +1075,7 @@ static NSData *SHPGzipData(NSData *data) {
 - (NSURLSession *)sessionForDirectShopeeRequest;
 - (BOOL)handleNoDataCaptureWithMessage:(NSString *)message currentItemID:(NSString *)currentItemID;
 - (void)handleRiskControlDetectedWithMessage:(NSString *)message;
+- (void)handleVerifyRequiredWithMessage:(NSString *)message;
 @end
 
 @implementation SHPPluginController
@@ -3481,15 +3497,38 @@ static NSData *SHPGzipData(NSData *data) {
 
         id jsonObject = nil;
         BOOL transientNoData = NO;
-        if (!badStatus && data.length) {
+        BOOL verifyRequired = NO;
+        if (data.length) {
             jsonObject = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-            if (![jsonObject isKindOfClass:[NSDictionary class]]) {
+            if ([jsonObject isKindOfClass:[NSDictionary class]]) {
+                verifyRequired = SHPIsVerifyRequiredPDPObject(jsonObject);
+                if (SHPIsTransientPDPNoDataObject(jsonObject)) {
+                    transientNoData = YES;
+                } else if (!badStatus && !SHPFindMatchingPDPObject(jsonObject, self.currentTask.shopID, self.currentTask.itemID, 0)) {
+                    reason = @"数据不匹配";
+                }
+            } else if (!badStatus) {
                 reason = @"非JSON";
-            } else if (SHPIsTransientPDPNoDataObject(jsonObject)) {
-                transientNoData = YES;
-            } else if (!SHPFindMatchingPDPObject(jsonObject, self.currentTask.shopID, self.currentTask.itemID, 0)) {
-                reason = @"数据不匹配";
+            } else {
+                NSString *bodySnippet = SHPLogSnippetFromData(data);
+                verifyRequired = [bodySnippet containsString:@"90309999"] || [bodySnippet.lowercaseString containsString:@"verify"] || [bodySnippet.lowercaseString containsString:@"captcha"];
             }
+        }
+
+        if (verifyRequired) {
+            SHPDispatchOnMainThread(^{
+                if (!self.waitingForPDP || !self.currentTask) {
+                    return;
+                }
+                if (currentItemID.length && ![self.currentTask.itemID isEqualToString:currentItemID]) {
+                    return;
+                }
+                self.waitingForPDP = NO;
+                self.directFetchInProgress = NO;
+                self.currentDirectPDPURLString = nil;
+                [self handleVerifyRequiredWithMessage:[NSString stringWithFormat:@"PDP返回90309999验证，已暂停；请手动处理当前task %@/%@", self.currentTask.shopID ?: @"-", self.currentTask.itemID ?: @"-"]];
+            });
+            return;
         }
 
         BOOL matchedPDP = [jsonObject isKindOfClass:[NSDictionary class]] && SHPFindMatchingPDPObject(jsonObject, self.currentTask.shopID, self.currentTask.itemID, 0);
@@ -3892,6 +3931,14 @@ static NSData *SHPGzipData(NSData *data) {
             return;
         }
 
+        if (SHPIsVerifyRequiredPDPObject(jsonObject)) {
+            self.waitingForPDP = NO;
+            self.directFetchInProgress = NO;
+            self.currentDirectPDPURLString = nil;
+            [self handleVerifyRequiredWithMessage:[NSString stringWithFormat:@"PDP返回90309999验证，已暂停；请手动处理当前task %@/%@", self.currentTask.shopID ?: @"-", self.currentTask.itemID ?: @"-"]];
+            return;
+        }
+
         if (SHPIsTransientPDPNoDataObject(jsonObject)) {
             self.consecutivePDPFailures = 0;
             self.waitingForPDP = NO;
@@ -3991,6 +4038,27 @@ static NSData *SHPGzipData(NSData *data) {
         self.currentDirectPDPURLString = nil;
         [self submitCapturedJSONString:jsonString sourceURL:self.currentTask.pdpURL];
     }
+}
+
+- (void)handleVerifyRequiredWithMessage:(NSString *)message {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.isRiskControlled = YES;
+        self.isRunning = NO;
+        self.requestInFlight = NO;
+        self.submittingCurrentTask = NO;
+        self.waitingForPDP = NO;
+        self.directFetchInProgress = NO;
+        self.currentDirectPDPURLString = nil;
+        [self.pollTimer invalidate];
+        self.pollTimer = nil;
+        self.nextFireDate = nil;
+        [self stopCountdownTimer];
+        [self stopHeartbeat];
+        [self clearPendingSubmissionState];
+        [self persistDefaults];
+        [self appendLog:message.length ? message : @"PDP返回90309999验证，已暂停"];
+        [self refreshUI];
+    });
 }
 
 - (void)handleRiskControlDetected {
