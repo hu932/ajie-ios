@@ -587,6 +587,24 @@ static NSString *SHPDirectWebUserAgent(void) {
     return @"Mozilla/5.0 (iPhone; CPU iPhone OS 16_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1";
 }
 
+
+static NSString *SHPLogSnippetFromData(NSData *data) {
+    if (!data.length) {
+        return nil;
+    }
+    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    if (!text.length) {
+        return nil;
+    }
+    NSCharacterSet *whitespace = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    NSArray<NSString *> *parts = [text componentsSeparatedByCharactersInSet:whitespace];
+    NSString *compact = [parts componentsJoinedByString:@""];
+    if (compact.length > 96) {
+        compact = [[compact substringToIndex:96] stringByAppendingString:@"..."];
+    }
+    return compact;
+}
+
 static BOOL SHPURLLooksLikePCPDP(NSURL *url) {
     NSString *absolute = url.absoluteString.lowercaseString ?: @"";
     return [absolute containsString:@"/api/v4/pdp/get_pc"] || [absolute containsString:@"/api/v4/pdp/get_rw"];
@@ -3385,6 +3403,19 @@ static NSData *SHPGzipData(NSData *data) {
     [request setValue:(contextUserAgent.length ? contextUserAgent : SHPDirectWebUserAgent()) forHTTPHeaderField:@"User-Agent"];
     [request setValue:referer forHTTPHeaderField:@"Referer"];
 
+    if (!SHPURLLooksLikePCPDP(url)) {
+        NSString *apiSource = SHPHeaderValueForKey(contextHeaders, @"X-API-SOURCE") ?: @"rn";
+        [request setValue:apiSource forHTTPHeaderField:@"X-API-SOURCE"];
+        NSString *language = SHPHeaderValueForKey(contextHeaders, @"X-Shopee-Language") ?: SHPHeaderValueForKey(contextHeaders, @"x-shopee-language");
+        if (language.length) {
+            [request setValue:language forHTTPHeaderField:@"X-Shopee-Language"];
+        }
+        NSString *timezone = SHPHeaderValueForKey(contextHeaders, @"X-Shopee-Client-Timezone") ?: SHPHeaderValueForKey(contextHeaders, @"x-shopee-client-timezone");
+        if (timezone.length) {
+            [request setValue:timezone forHTTPHeaderField:@"X-Shopee-Client-Timezone"];
+        }
+    }
+
     NSString *cookieHeader = SHPMergedCookieHeaderForURL(url, SHPHeaderValueForKey(contextHeaders, @"Cookie"));
     if (cookieHeader.length) {
         [request setValue:cookieHeader forHTTPHeaderField:@"Cookie"];
@@ -3441,7 +3472,8 @@ static NSData *SHPGzipData(NSData *data) {
         NSString *reason = error.localizedDescription;
         BOOL badStatus = statusCode > 0 && (statusCode < 200 || statusCode >= 300);
         if (!reason.length && badStatus) {
-            reason = [NSString stringWithFormat:@"HTTP=%ld %@ ck=%@", (long)statusCode, urlKind, (requestHasCookie ? @"Y" : @"N")];
+            NSString *bodySnippet = SHPLogSnippetFromData(data);
+            reason = [NSString stringWithFormat:@"HTTP=%ld %@ ck=%@%@%@", (long)statusCode, urlKind, (requestHasCookie ? @"Y" : @"N"), bodySnippet.length ? @" body=" : @"", bodySnippet ?: @""];
         }
         if (!reason.length && !data.length) {
             reason = @"无数据";
