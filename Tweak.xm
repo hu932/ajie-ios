@@ -33,7 +33,7 @@ static NSString * const kSHPDefaultsRestCountKey = @"shp.rebuild.restCount";
 static NSString * const kSHPDefaultsRestMinutesKey = @"shp.rebuild.restMinutes";
 static NSString * const kSHPDefaultsLastRestSuccessCountKey = @"shp.rebuild.lastRestSuccessCount";
 static NSString * const kSHPDefaultsNoJumpKey = @"shp.rebuild.noJump";
-static BOOL const kSHPEnableShopeeSpecificHooks = YES;
+static BOOL const kSHPEnableShopeeSpecificHooks = NO;
 static BOOL SHPGenericHooksInstalled = NO;
 static BOOL SHPShopeeSpecificHooksInstalled = NO;
 
