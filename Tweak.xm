@@ -81,13 +81,23 @@ static NSString *SHPClientName(void) {
 
 @class SHPPluginController;
 
+static id SHPExistingPluginControllerInstance = nil;
+
+static id SHPExistingPluginController(void) {
+    return SHPExistingPluginControllerInstance;
+}
+
 static id SHPSharedPluginController(void) {
     Class controllerClass = objc_getClass("SHPPluginController");
     SEL sharedSelector = @selector(shared);
     if (!controllerClass || ![controllerClass respondsToSelector:sharedSelector]) {
         return nil;
     }
-    return ((id (*)(id, SEL))objc_msgSend)(controllerClass, sharedSelector);
+    id controller = ((id (*)(id, SEL))objc_msgSend)(controllerClass, sharedSelector);
+    if (controller) {
+        SHPExistingPluginControllerInstance = controller;
+    }
+    return controller;
 }
 
 static id SHPPreferencesCopyValue(NSString *key) {
@@ -325,7 +335,7 @@ static void SHPDispatchOnMainThread(dispatch_block_t block) {
 }
 
 static NSURLSessionDataTask *SHPNSURLSessionDataTaskWithRequestHook(id self, SEL _cmd, NSURLRequest *request, void (^completionHandler)(NSData *data, NSURLResponse *response, NSError *error)) {
-    id controllerForContext = SHPSharedPluginController();
+    id controllerForContext = SHPExistingPluginController();
     if (controllerForContext && request) {
         ((void (*)(id, SEL, NSURLRequest *))objc_msgSend)(controllerForContext, @selector(rememberRequestContextFromRequest:), request);
     }
@@ -334,7 +344,7 @@ static NSURLSessionDataTask *SHPNSURLSessionDataTaskWithRequestHook(id self, SEL
         if (completionHandler) {
             completionHandler(data, response, error);
         }
-        id controller = SHPSharedPluginController();
+        id controller = SHPExistingPluginController();
         if (controller) {
             ((void (*)(id, SEL, NSURLRequest *))objc_msgSend)(controller, @selector(rememberRequestContextFromRequest:), request);
             ((void (*)(id, SEL, NSData *, NSURLResponse *, NSURLRequest *, NSError *))objc_msgSend)(controller, @selector(inspectResponseData:response:request:error:), data, response, request, error);
@@ -349,7 +359,7 @@ static NSURLSessionDataTask *SHPNSURLSessionDataTaskWithRequestHook(id self, SEL
 
 static NSURLSessionDataTask *SHPNSURLSessionDataTaskWithURLHook(id self, SEL _cmd, NSURL *url, void (^completionHandler)(NSData *data, NSURLResponse *response, NSError *error)) {
     NSURLRequest *request = url ? [NSURLRequest requestWithURL:url] : nil;
-    id controllerForContext = SHPSharedPluginController();
+    id controllerForContext = SHPExistingPluginController();
     if (controllerForContext && request) {
         ((void (*)(id, SEL, NSURLRequest *))objc_msgSend)(controllerForContext, @selector(rememberRequestContextFromRequest:), request);
     }
@@ -358,7 +368,7 @@ static NSURLSessionDataTask *SHPNSURLSessionDataTaskWithURLHook(id self, SEL _cm
         if (completionHandler) {
             completionHandler(data, response, error);
         }
-        id controller = SHPSharedPluginController();
+        id controller = SHPExistingPluginController();
         if (controller) {
             ((void (*)(id, SEL, NSURLRequest *))objc_msgSend)(controller, @selector(rememberRequestContextFromRequest:), request);
             ((void (*)(id, SEL, NSData *, NSURLResponse *, NSURLRequest *, NSError *))objc_msgSend)(controller, @selector(inspectResponseData:response:request:error:), data, response, request, error);
@@ -376,7 +386,7 @@ static id SHPNSJSONSerializationJSONObjectWithDataHook(id self, SEL _cmd, NSData
     if (SHPOriginalNSJSONSerializationJSONObjectWithDataIMP) {
         object = ((id (*)(id, SEL, NSData *, NSJSONReadingOptions, NSError **))SHPOriginalNSJSONSerializationJSONObjectWithDataIMP)(self, _cmd, data, options, error);
     }
-    id controller = SHPSharedPluginController();
+    id controller = SHPExistingPluginController();
     if (controller) {
         ((void (*)(id, SEL, id, NSData *))objc_msgSend)(controller, @selector(inspectParsedJSONObject:rawData:), object, data);
     }
@@ -955,6 +965,9 @@ static NSData *SHPGzipData(NSData *data) {
     dispatch_once(&onceToken, ^{
         controller = [SHPPluginController new];
     });
+    if (controller) {
+        SHPExistingPluginControllerInstance = controller;
+    }
     return controller;
 }
 
@@ -979,10 +992,6 @@ static NSData *SHPGzipData(NSData *data) {
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     [center addObserver:self selector:@selector(applicationDidBecomeActive:) name:UIApplicationDidBecomeActiveNotification object:nil];
     [center addObserver:self selector:@selector(applicationWillResignActive:) name:UIApplicationWillResignActiveNotification object:nil];
-
-    if (self.noJumpEnabled) {
-        [self installCaptureHooksIfNeeded];
-    }
 
     if (!self.hasBootstrappedSession) {
         self.hasBootstrappedSession = YES;
@@ -3864,7 +3873,7 @@ static void SHPDidReceiveDataHook(id self, SEL _cmd, id module, id requestLike, 
         ((void (*)(id, SEL, id, id, id))origIMP)(self, _cmd, module, requestLike, dataObject);
     }
 
-    id controller = SHPSharedPluginController();
+    id controller = SHPExistingPluginController();
     if (controller && requestLike) {
         ((void (*)(id, SEL, id))objc_msgSend)(controller, @selector(rememberRequestContextFromRequestLikeObject:), requestLike);
     }
@@ -3894,7 +3903,7 @@ static void SHPDidCompleteWithErrorHook(id self, SEL _cmd, id module, id request
     }
 
     @try {
-        id controller = SHPSharedPluginController();
+        id controller = SHPExistingPluginController();
         if (controller && requestLike) {
             ((void (*)(id, SEL, id))objc_msgSend)(controller, @selector(rememberRequestContextFromRequestLikeObject:), requestLike);
         }
@@ -3919,7 +3928,10 @@ static void SHPDidCompleteWithErrorHook(id self, SEL _cmd, id module, id request
         }
 
         if (completeData.length) {
-            [[SHPPluginController shared] inspectCapturedData:completeData sourceURLString:SHPURLStringFromRequestLikeObject(requestLike)];
+            id controller = SHPExistingPluginController();
+            if (controller) {
+                ((void (*)(id, SEL, NSData *, NSString *))objc_msgSend)(controller, @selector(inspectCapturedData:sourceURLString:), completeData, SHPURLStringFromRequestLikeObject(requestLike));
+            }
         }
     } @catch (__unused NSException *exception) {}
 }
@@ -3978,7 +3990,7 @@ static void SHPInstallShopeeSpecificHooks(void) {
 static NSURLSession *SHPSessionWithConfigDelegateHook(id self, SEL _cmd, NSURLSessionConfiguration *config, id delegate, NSOperationQueue *queue) {
     NSURLSession *session = ((NSURLSession *(*)(id, SEL, id, id, id))SHPOriginalSessionWithConfigDelegateIMP)(self, _cmd, config, delegate, queue);
 
-    id controller = SHPSharedPluginController();
+    id controller = SHPExistingPluginController();
     if (controller && config) {
         ((void (*)(id, SEL, NSURLSessionConfiguration *))objc_msgSend)(controller, @selector(rememberSessionConfiguration:), config);
     }
