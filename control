@@ -1,6 +1,6 @@
 Package: com.ajie.mobile
 Name: Ajie
-Version: 0.1.3
+Version: 0.1.4
 Architecture: iphoneos-arm64
 Description: Ajie helper for rootless/rootful iOS 14-16 devices.
 Maintainer: J
