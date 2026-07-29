@@ -34,7 +34,7 @@ static NSString * const kSHPDefaultsRestCountKey = @"shp.rebuild.restCount";
 static NSString * const kSHPDefaultsRestMinutesKey = @"shp.rebuild.restMinutes";
 static NSString * const kSHPDefaultsLastRestSuccessCountKey = @"shp.rebuild.lastRestSuccessCount";
 static NSString * const kSHPDefaultsNoJumpKey = @"shp.rebuild.noJump";
-static BOOL const kSHPEnableShopeeSpecificHooks = NO;
+static BOOL const kSHPEnableShopeeSpecificHooks = YES;
 static BOOL SHPGenericHooksInstalled = NO;
 static BOOL SHPShopeeSpecificHooksInstalled = NO;
 
@@ -64,6 +64,7 @@ static IMP SHPOriginalNSURLSessionDataTaskWithURLIMP = NULL;
 static IMP SHPOriginalNSJSONSerializationJSONObjectWithDataIMP = NULL;
 static IMP SHPOriginalSessionWithConfigDelegateIMP = NULL;
 static void SHPInstallShopeeSpecificHooks(void);
+static NSURLSession *SHPSessionWithConfigDelegateHook(id self, SEL _cmd, NSURLSessionConfiguration *config, id delegate, NSOperationQueue *queue);
 static NSDictionary *SHPDictionaryValue(id object);
 static NSString *SHPStringValue(id object);
 static NSString *SHPJSONStringFromObject(id object);
@@ -2080,7 +2081,6 @@ static NSData *SHPGzipData(NSData *data) {
     [self refreshUI];
 
     if (self.isRunning) {
-        [self installCaptureHooksIfNeeded];
         self.isRiskControlled = NO;
         self.isResting = NO;
         self.consecutivePDPFailures = 0;
@@ -2306,6 +2306,10 @@ static NSData *SHPGzipData(NSData *data) {
         if (sessionClass) {
             MSHookMessageEx(sessionClass, @selector(dataTaskWithRequest:completionHandler:), (IMP)&SHPNSURLSessionDataTaskWithRequestHook, &SHPOriginalNSURLSessionDataTaskWithRequestIMP);
             MSHookMessageEx(sessionClass, @selector(dataTaskWithURL:completionHandler:), (IMP)&SHPNSURLSessionDataTaskWithURLHook, &SHPOriginalNSURLSessionDataTaskWithURLIMP);
+            Class sessionMetaClass = object_getClass(sessionClass);
+            if (sessionMetaClass) {
+                MSHookMessageEx(sessionMetaClass, @selector(sessionWithConfiguration:delegate:delegateQueue:), (IMP)&SHPSessionWithConfigDelegateHook, &SHPOriginalSessionWithConfigDelegateIMP);
+            }
         }
 
         Class jsonClass = objc_getClass("NSJSONSerialization");
@@ -2313,7 +2317,7 @@ static NSData *SHPGzipData(NSData *data) {
             MSHookMessageEx(object_getClass(jsonClass), @selector(JSONObjectWithData:options:error:), (IMP)&SHPNSJSONSerializationJSONObjectWithDataHook, &SHPOriginalNSJSONSerializationJSONObjectWithDataIMP);
         }
 
-        [self appendLog:@"\u6293\u53d6\u5df2\u5f00\u542f"];
+        [self appendLog:@"\u6293\u53d6\u5df2\u5f00\u542f\uff0c\u7b49\u5f85PDP\u6570\u636e"];
         [self installShopeeSpecificHooksIfNeeded];
     } @catch (NSException *exception) {
         SHPGenericHooksInstalled = NO;
@@ -2329,9 +2333,9 @@ static NSData *SHPGzipData(NSData *data) {
     @try {
         SHPInstallShopeeSpecificHooks();
         SHPShopeeSpecificHooksInstalled = YES;
-        [self appendLog:@"Shopee Hook installed"];
+        [self appendLog:@"\u865e\u76ae\u56de\u8c03\u6293\u53d6\u5df2\u5f00\u542f"];
     } @catch (NSException *exception) {
-        [self appendLog:[NSString stringWithFormat:@"Shopee hook error:%@", exception.reason ?: exception.description]];
+        [self appendLog:[NSString stringWithFormat:@"\u865e\u76ae\u56de\u8c03\u6293\u53d6\u5931\u8d25\uff1a%@", exception.reason ?: exception.description]];
     }
 }
 
