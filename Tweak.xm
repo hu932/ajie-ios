@@ -411,10 +411,6 @@ static id SHPNSJSONSerializationJSONObjectWithDataHook(id self, SEL _cmd, NSData
     if (SHPOriginalNSJSONSerializationJSONObjectWithDataIMP) {
         object = ((id (*)(id, SEL, NSData *, NSJSONReadingOptions, NSError **))SHPOriginalNSJSONSerializationJSONObjectWithDataIMP)(self, _cmd, data, options, error);
     }
-    id controller = SHPExistingPluginController();
-    if (controller) {
-        ((void (*)(id, SEL, id, NSData *))objc_msgSend)(controller, @selector(inspectParsedJSONObject:rawData:), object, data);
-    }
     return object;
 }
 
@@ -2308,11 +2304,6 @@ static NSData *SHPGzipData(NSData *data) {
             MSHookMessageEx(sessionClass, @selector(dataTaskWithURL:completionHandler:), (IMP)&SHPNSURLSessionDataTaskWithURLHook, &SHPOriginalNSURLSessionDataTaskWithURLIMP);
         }
 
-        Class jsonClass = objc_getClass("NSJSONSerialization");
-        if (jsonClass) {
-            MSHookMessageEx(object_getClass(jsonClass), @selector(JSONObjectWithData:options:error:), (IMP)&SHPNSJSONSerializationJSONObjectWithDataHook, &SHPOriginalNSJSONSerializationJSONObjectWithDataIMP);
-        }
-
         [self appendLog:@"\u6293\u53d6\u5df2\u5f00\u542f\uff0c\u7b49\u5f85PDP\u6570\u636e"];
         [self installShopeeSpecificHooksIfNeeded];
     } @catch (NSException *exception) {
@@ -4086,7 +4077,8 @@ static NSData *SHPGzipData(NSData *data) {
         return;
     }
 
-    if (![urlString containsString:@"/api/v4/pdp/"]) {
+    NSURL *sourceURL = [NSURL URLWithString:urlString];
+    if (!sourceURL || (!SHPURLLooksLikePCPDP(sourceURL) && !SHPURLLooksLikeAppPDP(sourceURL))) {
         return;
     }
 
@@ -4097,7 +4089,7 @@ static NSData *SHPGzipData(NSData *data) {
 
     NSString *jsonString = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     if (!jsonString.length) {
-        jsonString = SHPJSONStringFromObject(jsonObject);
+        return;
     }
 
     NSDictionary *jsonDict = (NSDictionary *)jsonObject;
@@ -4134,12 +4126,6 @@ static NSData *SHPGzipData(NSData *data) {
             return;
         }
         NSString *submitJSONString = jsonString;
-        if (matchedPDPObject != jsonObject) {
-            NSString *matchedJSONString = SHPJSONStringFromObject(matchedPDPObject);
-            if (matchedJSONString.length) {
-                submitJSONString = matchedJSONString;
-            }
-        }
 
         if (matchedPDPObject == jsonObject && submitJSONString.length < 10240) {
             NSInteger errorCode = 0;
@@ -4190,30 +4176,9 @@ static NSData *SHPGzipData(NSData *data) {
 }
 
 - (void)inspectParsedJSONObject:(id)object rawData:(NSData *)rawData {
-    if (!self.currentTask || self.submittingCurrentTask || !self.waitingForPDP) {
-        return;
-    }
-
-    NSString *shopID = self.currentTask.shopID;
-    NSString *itemID = self.currentTask.itemID;
-    id matchedPDPObject = SHPFindMatchingPDPObject(object, shopID, itemID, 0);
-    if (!matchedPDPObject) {
-        return;
-    }
-
-    NSString *jsonString = SHPJSONStringFromObject(matchedPDPObject);
-    if (!jsonString.length && rawData.length) {
-        jsonString = [[NSString alloc] initWithData:rawData encoding:NSUTF8StringEncoding];
-    }
-
-    if (jsonString.length) {
-        [self appendLog:@"\u5df2\u6293\u5230PDP\u6570\u636e\uff0c\u6b63\u5728\u4e0a\u4f20"];
-        self.consecutivePDPFailures = 0;
-        self.waitingForPDP = NO;
-        self.directFetchInProgress = NO;
-        self.currentDirectPDPURLString = nil;
-        [self submitCapturedJSONString:jsonString sourceURL:self.currentTask.pdpURL];
-    }
+    (void)object;
+    (void)rawData;
+    return;
 }
 
 - (void)handleVerifyRequiredWithMessage:(NSString *)message {
