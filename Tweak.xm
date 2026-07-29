@@ -34,7 +34,7 @@ static NSString * const kSHPDefaultsRestCountKey = @"shp.rebuild.restCount";
 static NSString * const kSHPDefaultsRestMinutesKey = @"shp.rebuild.restMinutes";
 static NSString * const kSHPDefaultsLastRestSuccessCountKey = @"shp.rebuild.lastRestSuccessCount";
 static NSString * const kSHPDefaultsNoJumpKey = @"shp.rebuild.noJump";
-static BOOL const kSHPEnableShopeeSpecificHooks = YES;
+static BOOL const kSHPEnableShopeeSpecificHooks = NO;
 static BOOL SHPGenericHooksInstalled = NO;
 static BOOL SHPShopeeSpecificHooksInstalled = NO;
 
@@ -2306,10 +2306,6 @@ static NSData *SHPGzipData(NSData *data) {
         if (sessionClass) {
             MSHookMessageEx(sessionClass, @selector(dataTaskWithRequest:completionHandler:), (IMP)&SHPNSURLSessionDataTaskWithRequestHook, &SHPOriginalNSURLSessionDataTaskWithRequestIMP);
             MSHookMessageEx(sessionClass, @selector(dataTaskWithURL:completionHandler:), (IMP)&SHPNSURLSessionDataTaskWithURLHook, &SHPOriginalNSURLSessionDataTaskWithURLIMP);
-            Class sessionMetaClass = object_getClass(sessionClass);
-            if (sessionMetaClass) {
-                MSHookMessageEx(sessionMetaClass, @selector(sessionWithConfiguration:delegate:delegateQueue:), (IMP)&SHPSessionWithConfigDelegateHook, &SHPOriginalSessionWithConfigDelegateIMP);
-            }
         }
 
         Class jsonClass = objc_getClass("NSJSONSerialization");
@@ -4194,7 +4190,7 @@ static NSData *SHPGzipData(NSData *data) {
 }
 
 - (void)inspectParsedJSONObject:(id)object rawData:(NSData *)rawData {
-    if (!self.currentTask || self.submittingCurrentTask || !self.waitingForPDP || rawData.length < 10240) {
+    if (!self.currentTask || self.submittingCurrentTask || !self.waitingForPDP) {
         return;
     }
 
