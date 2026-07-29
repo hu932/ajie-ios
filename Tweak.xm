@@ -1918,16 +1918,16 @@ static NSData *SHPGzipData(NSData *data) {
     dispatch_async(dispatch_get_main_queue(), ^{
         [self layoutInterface];
 
-        NSString *modeText = self.isRunning ? @"杩愯涓? : @"宸叉殏鍋?;
-        NSString *tokenText = self.token.length ? @"宸茬櫥褰? : @"鏈櫥褰?;
-        self.statusLabel.text = [NSString stringWithFormat:@"鐘舵€? %@ | %@", tokenText, modeText];
+        NSString *modeText = self.isRunning ? @"Running" : @"Paused";
+        NSString *tokenText = self.token.length ? @"Logged in" : @"Not logged in";
+        self.statusLabel.text = [NSString stringWithFormat:@"Status: %@ | %@", tokenText, modeText];
 
         if (self.currentTask.itemID.length && self.currentTask.shopID.length) {
             self.taskLabel.text = [NSString stringWithFormat:@"褰撳墠浠诲姟: shop=%@  item=%@", self.currentTask.shopID, self.currentTask.itemID];
         } else if (self.currentTask.traceID.length) {
             self.taskLabel.text = [NSString stringWithFormat:@"褰撳墠浠诲姟: %@", self.currentTask.traceID];
         } else {
-            self.taskLabel.text = @"褰撳墠浠诲姟: 鏆傛棤";
+            self.taskLabel.text = @"Task: none";
         }
 
         self.counterLabel.text = [NSString stringWithFormat:@"鏈湴鎴愬姛涓婁紶: %ld", (long)self.successCount];
@@ -2259,8 +2259,8 @@ static NSData *SHPGzipData(NSData *data) {
 }
 
 - (void)updateMiniViewContent {
-    NSString *status = self.isRunning ? @"杩愯涓? : @"宸叉殏鍋?;
-    NSString *count = [NSString stringWithFormat:@"鎴愬姛:%ld", (long)self.successCount];
+    NSString *status = self.isRunning ? @"Running" : @"Paused";
+    NSString *count = [NSString stringWithFormat:@"OK:%ld", (long)self.successCount];
     NSString *countdown = @"";
     if (self.nextFireDate && self.isRunning) {
         NSTimeInterval remaining = [self.nextFireDate timeIntervalSinceNow];
@@ -2383,7 +2383,7 @@ static NSData *SHPGzipData(NSData *data) {
     self.pollTimer = [NSTimer scheduledTimerWithTimeInterval:delay target:self selector:@selector(pollTimerFired) userInfo:nil repeats:NO];
     [self persistDefaults];
     [self refreshUI];
-    [self appendLog:[NSString stringWithFormat:@"姣?ld涓垚鍔熷悗浼戞伅%.0f鍒嗛挓", (long)threshold, delay / 60.0]];
+    [self appendLog:[NSString stringWithFormat:@"Rest every %ld successes for %.0f min", (long)threshold, delay / 60.0]];
     return YES;
 }
 
@@ -3421,7 +3421,7 @@ static NSData *SHPGzipData(NSData *data) {
 
 - (BOOL)navigateWithBTManagerToRoute:(NSString *)route {
     if (!route.length) {
-        [self appendLog:@"璺宠浆澶辫触: route涓虹┖"];
+        [self appendLog:@"Navigation failed: empty route"];
         return NO;
     }
 
@@ -3579,7 +3579,7 @@ static NSData *SHPGzipData(NSData *data) {
         self.waitingForPDP = NO;
         self.directFetchInProgress = NO;
         self.currentDirectPDPURLString = nil;
-        NSString *reason = lastError.length ? lastError : @"鏃犲彲鐢ㄤ笂涓嬫枃";
+        NSString *reason = lastError.length ? lastError : @"unknown direct error";
         [self handleNoDataCaptureWithMessage:[NSString stringWithFormat:@"鐩磋繛鑾峰彇鏁版嵁澶辫触:%@", reason] currentItemID:currentItemID];
         return;
     }
@@ -3587,7 +3587,7 @@ static NSData *SHPGzipData(NSData *data) {
     NSString *urlString = urlStrings[index];
     NSURL *url = [NSURL URLWithString:urlString];
     if (!url) {
-        [self performDirectPDPRequestWithURLs:urlStrings index:index + 1 currentItemID:currentItemID lastError:@"URL鏃犳晥"];
+        [self performDirectPDPRequestWithURLs:urlStrings index:index + 1 currentItemID:currentItemID lastError:@"invalid URL"];
         return;
     }
     NSString *urlKind = SHPPDPURLKind(url);
@@ -3686,13 +3686,13 @@ static NSData *SHPGzipData(NSData *data) {
                     return;
                 }
                 if (index + 1 < urlStrings.count) {
-                    [self appendLog:[NSString stringWithFormat:@"鐩磋繛%@ h=%lu锛屾崲涓婁笅鏂囬噸璇?lu/%lu", reason ?: @"澶辫触", (unsigned long)requestHeaderCount, (unsigned long)(index + 2), (unsigned long)urlStrings.count]];
+                    [self appendLog:[NSString stringWithFormat:@"Direct fetch failed:%@ h=%lu retry %lu/%lu", reason ?: @"unknown", (unsigned long)requestHeaderCount, (unsigned long)(index + 2), (unsigned long)urlStrings.count]];
                     [self performDirectPDPRequestWithURLs:urlStrings index:index + 1 currentItemID:currentItemID lastError:reason];
                 } else {
                     self.waitingForPDP = NO;
                     self.directFetchInProgress = NO;
                     self.currentDirectPDPURLString = nil;
-                    [self handleNoDataCaptureWithMessage:[NSString stringWithFormat:@"鐩磋繛鑾峰彇鏁版嵁澶辫触:%@", reason ?: @"鏈煡"] currentItemID:currentItemID];
+                    [self handleNoDataCaptureWithMessage:[NSString stringWithFormat:@"Direct fetch failed:%@", reason ?: @"unknown"] currentItemID:currentItemID];
                 }
             });
             return;
@@ -3756,7 +3756,7 @@ static NSData *SHPGzipData(NSData *data) {
         (unsigned long)headerCount,
         (unsigned long)pdpHeaderCount]];
     if (!hasCookie && !hasSession && headerCount == 0) {
-        [self handleNoDataCaptureWithMessage:@"涓嶈烦杞笂涓嬫枃鏈氨缁紝璇峰厛鎵撳紑/鍒锋柊Shopee椤甸潰" currentItemID:currentItemID];
+        [self handleNoDataCaptureWithMessage:@"NoJump context not ready, open or refresh Shopee first" currentItemID:currentItemID];
         return;
     }
 
@@ -3844,7 +3844,7 @@ static NSData *SHPGzipData(NSData *data) {
         if (![self.currentTask.itemID isEqualToString:currentItemID]) {
             return;
         }
-        if ([self handleNoDataCaptureWithMessage:@"鑾峰彇鏁版嵁瓒呮椂" currentItemID:currentItemID]) {
+        if ([self handleNoDataCaptureWithMessage:@"Fetch data timeout" currentItemID:currentItemID]) {
             return;
         }
     });
@@ -3990,8 +3990,8 @@ static NSData *SHPGzipData(NSData *data) {
     [self appendLog:[NSString stringWithFormat:@"鎻愪氦涓?.. %@", submitID]];
     [self sendJSONRequestToURL:kSHPSubmitURL method:@"POST" body:body authorized:YES completion:^(NSInteger statusCode, id jsonObject, NSData *data, NSError *error) {
         if (error) {
-            [self appendLog:[NSString stringWithFormat:@"鎻愪氦澶辫触:%@", error.localizedDescription ?: @"鏈煡"]];
-            [self finishCurrentTaskAndContinueWithSuccess:NO reason:@"鎻愪氦澶辫触,璺宠繃"];
+            [self appendLog:[NSString stringWithFormat:@"Submit failed:%@", error.localizedDescription ?: @"unknown"]];
+            [self finishCurrentTaskAndContinueWithSuccess:NO reason:@"Submit failed, skip"];
             return;
         }
 
@@ -4001,8 +4001,8 @@ static NSData *SHPGzipData(NSData *data) {
             self.token = nil;
             [self persistDefaults];
             [self refreshUI];
-            [self appendLog:@"鎻愪氦401,閲嶇櫥"];
-            [self finishCurrentTaskAndContinueWithSuccess:NO reason:@"鎻愪氦澶辫触,璺宠繃"];
+            [self appendLog:@"Submit 401, relogin"];
+            [self finishCurrentTaskAndContinueWithSuccess:NO reason:@"Submit failed, skip"];
             return;
         }
 
@@ -4080,7 +4080,7 @@ static NSData *SHPGzipData(NSData *data) {
             }
         }
 
-        [self appendLog:@"鎻愪氦纭鎴愬姛"];
+        [self appendLog:@"Submit confirmed success"];
         [self finishCurrentTaskAndContinueWithSuccess:YES reason:nil];
     }];
 }
@@ -4176,7 +4176,7 @@ static NSData *SHPGzipData(NSData *data) {
         self.waitingForPDP = NO;
         self.directFetchInProgress = NO;
         self.currentDirectPDPURLString = nil;
-        [self appendLog:@"鑾峰彇鍒版暟鎹?鎻愪氦"];
+        [self appendLog:@"Captured PDP data, submitting"];
         [self submitCapturedJSONString:submitJSONString sourceURL:urlString];
     });
 }
@@ -4211,7 +4211,7 @@ static NSData *SHPGzipData(NSData *data) {
     }
 
     if (jsonString.length) {
-        [self appendLog:@"鑾峰彇鍒版暟鎹?鎻愪氦"];
+        [self appendLog:@"Captured PDP data, submitting"];
         self.consecutivePDPFailures = 0;
         self.waitingForPDP = NO;
         self.directFetchInProgress = NO;
@@ -4236,13 +4236,13 @@ static NSData *SHPGzipData(NSData *data) {
         [self stopHeartbeat];
         [self clearPendingSubmissionState];
         [self persistDefaults];
-        [self appendLog:message.length ? message : @"PDP杩斿洖90309999楠岃瘉锛屽凡鏆傚仠"];
+        [self appendLog:message.length ? message : @"PDP verify required, paused"];
         [self refreshUI];
     });
 }
 
 - (void)handleRiskControlDetected {
-    [self handleRiskControlDetectedWithMessage:@"妫€娴嬪埌椋庢帶锛屽凡鑷姩鍋滄"];
+    [self handleRiskControlDetectedWithMessage:@"Risk detected, paused"];
 }
 
 - (void)handleRiskControlDetectedWithMessage:(NSString *)message {
@@ -4267,7 +4267,7 @@ static NSData *SHPGzipData(NSData *data) {
         [self clearPendingSubmissionState];
         [self persistDefaults];
 
-        [self appendLog:message.length ? message : @"妫€娴嬪埌椋庢帶锛屽凡鑷姩鍋滄"];
+        [self appendLog:message.length ? message : @"Risk detected, paused"];
         [self refreshUI];
     });
 }
