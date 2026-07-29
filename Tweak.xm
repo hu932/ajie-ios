@@ -1938,8 +1938,10 @@ static NSData *SHPGzipData(NSData *data) {
         [self.miniModeButton setTitle:miniTitle forState:UIControlStateNormal];
         [self.miniModeButton setTitleColor:(self.isMiniMode ? [UIColor colorWithRed:0.46 green:0.89 blue:0.86 alpha:1.0] : [UIColor colorWithRed:0.55 green:0.62 blue:0.70 alpha:1.0]) forState:UIControlStateNormal];
 
-        NSString *noJumpTitle = self.noJumpEnabled ? @"鈽?涓嶈烦杞? : @"鈽?涓嶈烦杞?;
+        NSString *noJumpTitle = self.noJumpEnabled ? @"[x] NoJump" : @"[ ] NoJump";
         [self.noJumpButton setTitle:noJumpTitle forState:UIControlStateNormal];
+        self.noJumpButton.selected = self.noJumpEnabled;
+        self.noJumpButton.backgroundColor = self.noJumpEnabled ? [UIColor colorWithRed:0.12 green:0.31 blue:0.28 alpha:1.0] : [UIColor colorWithRed:0.14 green:0.18 blue:0.26 alpha:1.0];
         [self.noJumpButton setTitleColor:(self.noJumpEnabled ? [UIColor colorWithRed:0.46 green:0.89 blue:0.86 alpha:1.0] : [UIColor colorWithRed:0.55 green:0.62 blue:0.70 alpha:1.0]) forState:UIControlStateNormal];
 
         if (self.isResting) {
@@ -2201,7 +2203,23 @@ static NSData *SHPGzipData(NSData *data) {
     self.noJumpEnabled = !self.noJumpEnabled;
     [self persistDefaults];
     [self refreshUI];
-    [self appendLog:(self.noJumpEnabled ? @"宸插紑鍚笉璺宠浆(涓嶅畨瑁呴澶朒ook)" : @"宸插叧闂笉璺宠浆")];
+    [self appendLog:(self.noJumpEnabled ? @"NoJump ON" : @"NoJump OFF")];
+
+    if (self.isRunning && self.currentTask && !self.submittingCurrentTask) {
+        if (self.noJumpEnabled) {
+            self.waitingForPDP = NO;
+            [self requestCurrentTaskDirectly];
+        } else {
+            if (self.directShopeeSession) {
+                [self.directShopeeSession invalidateAndCancel];
+                self.directShopeeSession = nil;
+            }
+            self.waitingForPDP = NO;
+            self.directFetchInProgress = NO;
+            self.currentDirectPDPURLString = nil;
+            [self openCurrentTask];
+        }
+    }
 }
 
 - (void)toggleRestMode {
@@ -3676,6 +3694,14 @@ static NSData *SHPGzipData(NSData *data) {
                     self.currentDirectPDPURLString = nil;
                     [self handleNoDataCaptureWithMessage:[NSString stringWithFormat:@"鐩磋繛鑾峰彇鏁版嵁澶辫触:%@", reason ?: @"鏈煡"] currentItemID:currentItemID];
                 }
+            });
+            return;
+        }
+
+        if (!self.noJumpEnabled) {
+            SHPDispatchOnMainThread(^{
+                self.directFetchInProgress = NO;
+                self.currentDirectPDPURLString = nil;
             });
             return;
         }
