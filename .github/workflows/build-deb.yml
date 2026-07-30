@@ -20,9 +20,6 @@ jobs:
           - label: rootless
             make_scheme: rootless
             artifact: ajie-rootless-deb
-          - label: rootful
-            make_scheme: ""
-            artifact: ajie-rootful-deb
 
     steps:
       - name: Checkout
@@ -57,11 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           make clean
-          if [ "$BUILD_LABEL" = "rootful" ]; then
-            sed -i 's/^Architecture:.*/Architecture: iphoneos-arm/' control
-          else
-            sed -i 's/^Architecture:.*/Architecture: iphoneos-arm64/' control
-          fi
+          sed -i 's/^Architecture:.*/Architecture: iphoneos-arm64/' control
           if [ -n "$MAKE_SCHEME" ]; then
             make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="$MAKE_SCHEME" THEOS_PLATFORM_DEB_COMPRESSION_TYPE=gzip 2>&1 | tee "build-${BUILD_LABEL}.log"
           else
@@ -122,13 +115,18 @@ jobs:
         run: |
           set -euo pipefail
           find dist -maxdepth 3 -type f -print
-          mkdir -p release
-          find dist -type f -name "*.deb" -exec cp {} release/ \;
-          test -n "$(find release -type f -name '*.deb' -print -quit)"
           git tag -f latest "$SHA"
           git push -f origin refs/tags/latest
           if ! gh release view latest --repo "$REPO" >/dev/null 2>&1; then
-            gh release create latest --repo "$REPO" --title "Latest Deb Build" --notes "Auto-built rootless/rootful deb files."
+            gh release create latest --repo "$REPO" --title "Latest Rootless Deb Build" --notes "Auto-built rootless deb file."
           fi
+          gh release view latest --repo "$REPO" --json assets -q '.assets[].name' | while IFS= read -r asset; do
+            [ -n "$asset" ] || continue
+            gh release delete-asset latest "$asset" --repo "$REPO" --yes
+          done
+          rm -rf release
+          mkdir -p release
+          find dist -type f -name "*rootless.deb" -exec cp {} release/ \;
+          test -n "$(find release -type f -name '*.deb' -print -quit)"
           gh release upload latest release/*.deb --repo "$REPO" --clobber
           ls -lah release
