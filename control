@@ -1,6 +1,6 @@
 Package: com.ajie.mobile
 Name: Ajie
-Version: 0.2.1
+Version: 0.2.2
 Architecture: iphoneos-arm64e
 Description: Ajie helper for roothide iOS 14-16 devices.
 Maintainer: J

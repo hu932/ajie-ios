@@ -974,6 +974,7 @@ static NSData *SHPGzipData(NSData *data) {
 @property (nonatomic, copy) NSDictionary<NSString *, NSString *> *lastPDPHeaders;
 @property (nonatomic, copy) NSString *lastShopeeRequestURLString;
 @property (nonatomic, copy) NSString *lastPDPRequestURLString;
+@property (nonatomic, copy) NSString *lastNoDataTaskKey;
 @property (nonatomic, strong) NSURLSessionConfiguration *lastShopeeSessionConfiguration;
 @property (nonatomic, assign) NSInteger successCount;
 @property (nonatomic, assign) BOOL isRunning;
@@ -2473,6 +2474,8 @@ static NSData *SHPGzipData(NSData *data) {
     self.submittingCurrentTask = NO;
     if (success) {
         self.successCount += 1;
+        self.consecutivePDPFailures = 0;
+        self.lastNoDataTaskKey = nil;
     }
 
     self.currentTask = nil;
@@ -2814,11 +2817,22 @@ static NSData *SHPGzipData(NSData *data) {
 }
 
 - (BOOL)handleNoDataCaptureWithMessage:(NSString *)message currentItemID:(NSString *)currentItemID {
-    (void)currentItemID;
-    self.consecutivePDPFailures += 1;
-    [self appendLog:[NSString stringWithFormat:@"%@\uff1b\u65e0\u6570\u636e\u6b21\u6570=%ld", message ?: @"PDP\u65e0\u6570\u636e", (long)self.consecutivePDPFailures]];
+    NSString *shopID = self.currentTask.shopID ?: @"";
+    NSString *itemID = self.currentTask.itemID.length ? self.currentTask.itemID : (currentItemID ?: @"");
+    NSString *traceID = self.currentTask.traceID ?: @"";
+    NSString *taskKey = traceID.length ? traceID : [NSString stringWithFormat:@"%@/%@", shopID, itemID];
+    if (!taskKey.length || [taskKey isEqualToString:@"/"]) {
+        taskKey = NSUUID.UUID.UUIDString;
+    }
+
+    BOOL isNewNoDataTask = ![taskKey isEqualToString:self.lastNoDataTaskKey ?: @""];
+    if (isNewNoDataTask) {
+        self.consecutivePDPFailures += 1;
+        self.lastNoDataTaskKey = taskKey;
+    }
+    [self appendLog:[NSString stringWithFormat:@"%@\uff1b\u8fde\u7eed\u65e0\u6570\u636e\u4efb\u52a1=%ld", message ?: @"PDP\u65e0\u6570\u636e", (long)self.consecutivePDPFailures]];
     if (self.consecutivePDPFailures >= 2) {
-        [self handleRiskControlDetectedWithMessage:@"PDP\u8fde\u7eed\u65e0\u6570\u636e\uff0c\u5df2\u6682\u505c"];
+        [self handleRiskControlDetectedWithMessage:@"PDP\u8fde\u7eed2\u6761\u4efb\u52a1\u65e0\u6570\u636e\uff0c\u5df2\u6682\u505c"];
         return YES;
     }
     if (self.isRunning) {
@@ -3538,8 +3552,9 @@ static NSData *SHPGzipData(NSData *data) {
 
         if (SHPIsTransientPDPNoDataObject(jsonObject)) {
             self.consecutivePDPFailures = 0;
+            self.lastNoDataTaskKey = nil;
             self.waitingForPDP = NO;
-            [self appendLog:@"PDP\u8fd4\u56de266900002\uff0c\u6309\u6b63\u5e38\u54cd\u5e94\u4e0a\u4f20"];
+            [self appendLog:@"PDP\u8fd4\u56de266900002\uff08\u5546\u54c1\u4e0d\u5b58\u5728\uff09\uff0c\u76f4\u63a5\u4e0a\u4f20"];
             [self submitCapturedJSONString:jsonString sourceURL:urlString];
             return;
         }
@@ -3580,6 +3595,7 @@ static NSData *SHPGzipData(NSData *data) {
         }
 
         self.consecutivePDPFailures = 0;
+        self.lastNoDataTaskKey = nil;
         self.waitingForPDP = NO;
         [self appendLog:@"\u5df2\u6293\u5230PDP\u6570\u636e\uff0c\u6b63\u5728\u4e0a\u4f20"];
         [self submitCapturedJSONString:submitJSONString sourceURL:urlString];
