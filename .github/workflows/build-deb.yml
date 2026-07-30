@@ -34,7 +34,7 @@ jobs:
         env:
           THEOS: ${{ github.workspace }}/theos
         run: |
-          git clone --recursive https://github.com/theos/theos.git "$THEOS"
+          git clone --recursive https://github.com/roothide/theos.git "$THEOS"
           mkdir -p "$THEOS/sdks"
           curl -fsSL https://github.com/theos/sdks/releases/latest/download/iPhoneOS16.5.sdk.tar.xz | tar -xJ -C "$THEOS/sdks"
 
@@ -43,7 +43,7 @@ jobs:
           CI: "1"
           THEOS: ${{ github.workspace }}/theos
         run: |
-          bash -c "$(curl -fsSL https://raw.githubusercontent.com/theos/theos/master/bin/install-theos)"
+          bash -c "$(curl -fsSL https://raw.githubusercontent.com/roothide/theos/master/bin/install-theos)"
           echo "THEOS=${THEOS}" >> "$GITHUB_ENV"
 
       - name: Build ${{ matrix.label }} deb
