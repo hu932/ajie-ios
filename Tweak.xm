@@ -33,7 +33,7 @@ static NSString * const kSHPDefaultsRestEnabledKey = @"shp.rebuild.restEnabled";
 static NSString * const kSHPDefaultsRestCountKey = @"shp.rebuild.restCount";
 static NSString * const kSHPDefaultsRestMinutesKey = @"shp.rebuild.restMinutes";
 static NSString * const kSHPDefaultsLastRestSuccessCountKey = @"shp.rebuild.lastRestSuccessCount";
-static BOOL const kSHPEnableShopeeSpecificHooks = NO;
+static BOOL const kSHPEnableShopeeSpecificHooks = YES;
 static BOOL SHPGenericHooksInstalled = NO;
 static BOOL SHPShopeeSpecificHooksInstalled = NO;
 
@@ -247,6 +247,29 @@ static BOOL SHPMethodHasVoidReturnAndObjectArguments(Method method, unsigned int
     }
 
     return YES;
+}
+
+static Method SHPDeclaredInstanceMethod(Class cls, SEL selector) {
+    if (!cls || !selector) {
+        return NULL;
+    }
+
+    unsigned int methodCount = 0;
+    Method *methods = class_copyMethodList(cls, &methodCount);
+    if (!methods) {
+        return NULL;
+    }
+
+    Method foundMethod = NULL;
+    for (unsigned int index = 0; index < methodCount; index++) {
+        if (method_getName(methods[index]) == selector) {
+            foundMethod = methods[index];
+            break;
+        }
+    }
+
+    free(methods);
+    return foundMethod;
 }
 
 static id SHPFindValueForKeys(id object, NSSet<NSString *> *normalizedKeys) {
@@ -2121,10 +2144,6 @@ static NSData *SHPGzipData(NSData *data) {
         if (sessionClass) {
             MSHookMessageEx(sessionClass, @selector(dataTaskWithRequest:completionHandler:), (IMP)&SHPNSURLSessionDataTaskWithRequestHook, &SHPOriginalNSURLSessionDataTaskWithRequestIMP);
             MSHookMessageEx(sessionClass, @selector(dataTaskWithURL:completionHandler:), (IMP)&SHPNSURLSessionDataTaskWithURLHook, &SHPOriginalNSURLSessionDataTaskWithURLIMP);
-            Class sessionMetaClass = object_getClass(sessionClass);
-            if (sessionMetaClass) {
-                MSHookMessageEx(sessionMetaClass, @selector(sessionWithConfiguration:delegate:delegateQueue:), (IMP)&SHPSessionWithConfigDelegateHook, &SHPOriginalSessionWithConfigDelegateIMP);
-            }
         }
 
         [self appendLog:@"\u6293\u53d6\u5df2\u5f00\u542f\uff0c\u7b49\u5f85PDP\u6570\u636e"];
@@ -3722,23 +3741,29 @@ static void SHPDidReceiveDataHook(id self, SEL _cmd, id module, id requestLike, 
         ((void (*)(id, SEL, id, id, id))origIMP)(self, _cmd, module, requestLike, dataObject);
     }
 
-    id controller = SHPExistingPluginController();
-    if (controller && requestLike) {
-        ((void (*)(id, SEL, id))objc_msgSend)(controller, @selector(rememberRequestContextFromRequestLikeObject:), requestLike);
-    }
-
-    if (![dataObject isKindOfClass:[NSData class]] || !requestLike) {
+    if (!requestLike) {
         return;
     }
 
-    @try {
-        NSMutableData *buffer = objc_getAssociatedObject(requestLike, &kSHPBufferKey);
-        if (!buffer) {
-            buffer = [NSMutableData data];
-            objc_setAssociatedObject(requestLike, &kSHPBufferKey, buffer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSData *dataForCapture = [dataObject isKindOfClass:[NSData class]] ? [(NSData *)dataObject copy] : nil;
+    SHPDispatchOnMainThread(^{
+        @try {
+            id controller = SHPExistingPluginController();
+            if (controller) {
+                ((void (*)(id, SEL, id))objc_msgSend)(controller, @selector(rememberRequestContextFromRequestLikeObject:), requestLike);
+            }
+
+            if (dataForCapture.length) {
+                NSMutableData *buffer = objc_getAssociatedObject(requestLike, &kSHPBufferKey);
+                if (!buffer) {
+                    buffer = [NSMutableData data];
+                    objc_setAssociatedObject(requestLike, &kSHPBufferKey, buffer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                }
+                [buffer appendData:dataForCapture];
+            }
+        } @catch (__unused NSException *exception) {
         }
-        [buffer appendData:(NSData *)dataObject];
-    } @catch (__unused NSException *exception) {}
+    });
 }
 
 static void SHPDidCompleteWithErrorHook(id self, SEL _cmd, id module, id requestLike, id errorObject) {
@@ -3751,38 +3776,42 @@ static void SHPDidCompleteWithErrorHook(id self, SEL _cmd, id module, id request
         return;
     }
 
-    @try {
-        id controller = SHPExistingPluginController();
-        if (controller && requestLike) {
-            ((void (*)(id, SEL, id))objc_msgSend)(controller, @selector(rememberRequestContextFromRequestLikeObject:), requestLike);
-        }
+    if (!requestLike) {
+        return;
+    }
 
-        NSData *completeData = nil;
-
-        NSMutableData *buffer = objc_getAssociatedObject(requestLike, &kSHPBufferKey);
-        if (buffer.length) {
-            completeData = [buffer copy];
-            objc_setAssociatedObject(requestLike, &kSHPBufferKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-
-        if (!completeData.length) {
-            NSArray<NSString *> *dataSelectors = @[@"responseData", @"data", @"rawData", @"bodyData"];
-            for (NSString *selectorName in dataSelectors) {
-                id dataValue = SHPCallNoArgObject(requestLike, selectorName);
-                if ([dataValue isKindOfClass:[NSData class]] && [(NSData *)dataValue length] > 0) {
-                    completeData = (NSData *)dataValue;
-                    break;
-                }
-            }
-        }
-
-        if (completeData.length) {
+    SHPDispatchOnMainThread(^{
+        @try {
             id controller = SHPExistingPluginController();
             if (controller) {
+                ((void (*)(id, SEL, id))objc_msgSend)(controller, @selector(rememberRequestContextFromRequestLikeObject:), requestLike);
+            }
+
+            NSData *completeData = nil;
+
+            NSMutableData *buffer = objc_getAssociatedObject(requestLike, &kSHPBufferKey);
+            if (buffer.length) {
+                completeData = [buffer copy];
+                objc_setAssociatedObject(requestLike, &kSHPBufferKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+
+            if (!completeData.length) {
+                NSArray<NSString *> *dataSelectors = @[@"responseData", @"data", @"rawData", @"bodyData"];
+                for (NSString *selectorName in dataSelectors) {
+                    id dataValue = SHPCallNoArgObject(requestLike, selectorName);
+                    if ([dataValue isKindOfClass:[NSData class]] && [(NSData *)dataValue length] > 0) {
+                        completeData = [(NSData *)dataValue copy];
+                        break;
+                    }
+                }
+            }
+
+            if (completeData.length && controller) {
                 ((void (*)(id, SEL, NSData *, NSString *))objc_msgSend)(controller, @selector(inspectCapturedData:sourceURLString:), completeData, SHPURLStringFromRequestLikeObject(requestLike));
             }
+        } @catch (__unused NSException *exception) {
         }
-    } @catch (__unused NSException *exception) {}
+    });
 }
 
 static void SHPInstallShopeeSpecificHooks(void) {
@@ -3811,7 +3840,7 @@ static void SHPInstallShopeeSpecificHooks(void) {
                 continue;
             }
 
-            Method receiveMethod = class_getInstanceMethod(cls, receiveSelector);
+            Method receiveMethod = SHPDeclaredInstanceMethod(cls, receiveSelector);
             if (SHPMethodHasVoidReturnAndObjectArguments(receiveMethod, 3)) {
                 IMP oldIMP = NULL;
                 MSHookMessageEx(cls, receiveSelector, (IMP)&SHPDidReceiveDataHook, &oldIMP);
@@ -3820,7 +3849,7 @@ static void SHPInstallShopeeSpecificHooks(void) {
                 }
             }
 
-            Method completeMethod = class_getInstanceMethod(cls, completeSelector);
+            Method completeMethod = SHPDeclaredInstanceMethod(cls, completeSelector);
             if (SHPMethodHasVoidReturnAndObjectArguments(completeMethod, 3)) {
                 IMP oldIMP = NULL;
                 MSHookMessageEx(cls, completeSelector, (IMP)&SHPDidCompleteWithErrorHook, &oldIMP);
