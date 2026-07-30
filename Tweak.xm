@@ -33,7 +33,7 @@ static NSString * const kSHPDefaultsRestEnabledKey = @"shp.rebuild.restEnabled";
 static NSString * const kSHPDefaultsRestCountKey = @"shp.rebuild.restCount";
 static NSString * const kSHPDefaultsRestMinutesKey = @"shp.rebuild.restMinutes";
 static NSString * const kSHPDefaultsLastRestSuccessCountKey = @"shp.rebuild.lastRestSuccessCount";
-static BOOL const kSHPEnableShopeeSpecificHooks = NO;
+static BOOL const kSHPEnableShopeeSpecificHooks = YES;
 static BOOL SHPGenericHooksInstalled = NO;
 static BOOL SHPShopeeSpecificHooksInstalled = NO;
 
@@ -303,6 +303,25 @@ static NSDictionary *SHPDictionaryValue(id object) {
     return nil;
 }
 
+static NSString *SHPHTTPURLFromText(NSString *text) {
+    if (!text.length || [text rangeOfString:@"http"].location == NSNotFound) {
+        return nil;
+    }
+
+    NSError *error = nil;
+    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"https?://[^\\s\\\"'<>)]+" options:NSRegularExpressionCaseInsensitive error:&error];
+    if (error || !regex) {
+        return nil;
+    }
+
+    NSTextCheckingResult *match = [regex firstMatchInString:text options:0 range:NSMakeRange(0, text.length)];
+    if (!match) {
+        return nil;
+    }
+    NSString *urlString = [text substringWithRange:match.range];
+    return [urlString stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\\\"'<>),;"]];
+}
+
 static NSString *SHPURLStringFromRequestLikeObject(id object) {
     if (!object || object == [NSNull null]) {
         return nil;
@@ -331,6 +350,10 @@ static NSString *SHPURLStringFromRequestLikeObject(id object) {
         if (candidateString.length && [candidateString containsString:@"http"]) {
             return candidateString;
         }
+        NSString *candidateURL = SHPHTTPURLFromText([value description]);
+        if (candidateURL.length) {
+            return candidateURL;
+        }
     }
 
     NSArray<NSString *> *nestedSelectors = @[@"currentRequest", @"request", @"URLRequest", @"originalRequest"];
@@ -339,6 +362,11 @@ static NSString *SHPURLStringFromRequestLikeObject(id object) {
         if (nestedURL.length) {
             return nestedURL;
         }
+    }
+
+    NSString *descriptionURL = SHPHTTPURLFromText([object description]);
+    if (descriptionURL.length) {
+        return descriptionURL;
     }
 
     return nil;
