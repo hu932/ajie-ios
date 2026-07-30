@@ -33,7 +33,7 @@ static NSString * const kSHPDefaultsRestEnabledKey = @"shp.rebuild.restEnabled";
 static NSString * const kSHPDefaultsRestCountKey = @"shp.rebuild.restCount";
 static NSString * const kSHPDefaultsRestMinutesKey = @"shp.rebuild.restMinutes";
 static NSString * const kSHPDefaultsLastRestSuccessCountKey = @"shp.rebuild.lastRestSuccessCount";
-static BOOL const kSHPEnableShopeeSpecificHooks = YES;
+static BOOL const kSHPEnableShopeeSpecificHooks = NO;
 static BOOL SHPGenericHooksInstalled = NO;
 static BOOL SHPShopeeSpecificHooksInstalled = NO;
 
@@ -386,20 +386,31 @@ static void SHPDispatchOnMainThread(dispatch_block_t block) {
 }
 
 static NSURLSessionDataTask *SHPNSURLSessionDataTaskWithRequestHook(id self, SEL _cmd, NSURLRequest *request, void (^completionHandler)(NSData *data, NSURLResponse *response, NSError *error)) {
-    id controllerForContext = SHPExistingPluginController();
-    if (controllerForContext && request) {
-        ((void (*)(id, SEL, NSURLRequest *))objc_msgSend)(controllerForContext, @selector(rememberRequestContextFromRequest:), request);
+    NSURLRequest *requestForContext = [request copy];
+    if (requestForContext) {
+        SHPDispatchOnMainThread(^{
+            @try {
+                id controllerForContext = SHPExistingPluginController();
+                if (controllerForContext) {
+                    ((void (*)(id, SEL, NSURLRequest *))objc_msgSend)(controllerForContext, @selector(rememberRequestContextFromRequest:), requestForContext);
+                }
+            } @catch (__unused NSException *exception) {}
+        });
     }
 
     void (^wrappedHandler)(NSData *, NSURLResponse *, NSError *) = ^(NSData *data, NSURLResponse *response, NSError *error) {
         if (completionHandler) {
             completionHandler(data, response, error);
         }
-        id controller = SHPExistingPluginController();
-        if (controller) {
-            ((void (*)(id, SEL, NSURLRequest *))objc_msgSend)(controller, @selector(rememberRequestContextFromRequest:), request);
-            ((void (*)(id, SEL, NSData *, NSURLResponse *, NSURLRequest *, NSError *))objc_msgSend)(controller, @selector(inspectResponseData:response:request:error:), data, response, request, error);
-        }
+        SHPDispatchOnMainThread(^{
+            @try {
+                id controller = SHPExistingPluginController();
+                if (controller) {
+                    ((void (*)(id, SEL, NSURLRequest *))objc_msgSend)(controller, @selector(rememberRequestContextFromRequest:), requestForContext);
+                    ((void (*)(id, SEL, NSData *, NSURLResponse *, NSURLRequest *, NSError *))objc_msgSend)(controller, @selector(inspectResponseData:response:request:error:), data, response, requestForContext, error);
+                }
+            } @catch (__unused NSException *exception) {}
+        });
     };
 
     if (SHPOriginalNSURLSessionDataTaskWithRequestIMP) {
@@ -410,20 +421,31 @@ static NSURLSessionDataTask *SHPNSURLSessionDataTaskWithRequestHook(id self, SEL
 
 static NSURLSessionDataTask *SHPNSURLSessionDataTaskWithURLHook(id self, SEL _cmd, NSURL *url, void (^completionHandler)(NSData *data, NSURLResponse *response, NSError *error)) {
     NSURLRequest *request = url ? [NSURLRequest requestWithURL:url] : nil;
-    id controllerForContext = SHPExistingPluginController();
-    if (controllerForContext && request) {
-        ((void (*)(id, SEL, NSURLRequest *))objc_msgSend)(controllerForContext, @selector(rememberRequestContextFromRequest:), request);
+    NSURLRequest *requestForContext = [request copy];
+    if (requestForContext) {
+        SHPDispatchOnMainThread(^{
+            @try {
+                id controllerForContext = SHPExistingPluginController();
+                if (controllerForContext) {
+                    ((void (*)(id, SEL, NSURLRequest *))objc_msgSend)(controllerForContext, @selector(rememberRequestContextFromRequest:), requestForContext);
+                }
+            } @catch (__unused NSException *exception) {}
+        });
     }
 
     void (^wrappedHandler)(NSData *, NSURLResponse *, NSError *) = ^(NSData *data, NSURLResponse *response, NSError *error) {
         if (completionHandler) {
             completionHandler(data, response, error);
         }
-        id controller = SHPExistingPluginController();
-        if (controller) {
-            ((void (*)(id, SEL, NSURLRequest *))objc_msgSend)(controller, @selector(rememberRequestContextFromRequest:), request);
-            ((void (*)(id, SEL, NSData *, NSURLResponse *, NSURLRequest *, NSError *))objc_msgSend)(controller, @selector(inspectResponseData:response:request:error:), data, response, request, error);
-        }
+        SHPDispatchOnMainThread(^{
+            @try {
+                id controller = SHPExistingPluginController();
+                if (controller) {
+                    ((void (*)(id, SEL, NSURLRequest *))objc_msgSend)(controller, @selector(rememberRequestContextFromRequest:), requestForContext);
+                    ((void (*)(id, SEL, NSData *, NSURLResponse *, NSURLRequest *, NSError *))objc_msgSend)(controller, @selector(inspectResponseData:response:request:error:), data, response, requestForContext, error);
+                }
+            } @catch (__unused NSException *exception) {}
+        });
     };
 
     if (SHPOriginalNSURLSessionDataTaskWithURLIMP) {
@@ -3822,7 +3844,7 @@ static NSURLSession *SHPSessionWithConfigDelegateHook(id self, SEL _cmd, NSURLSe
         ((void (*)(id, SEL, NSURLSessionConfiguration *))objc_msgSend)(controller, @selector(rememberSessionConfiguration:), config);
     }
 
-    if (!delegate) {
+    if (!kSHPEnableShopeeSpecificHooks || !delegate) {
         return session;
     }
 
