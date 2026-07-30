@@ -54,7 +54,7 @@ jobs:
         run: |
           set -euo pipefail
           make clean
-          sed -i 's/^Architecture:.*/Architecture: iphoneos-arm64e/' control
+          sed -i 's/^Architecture:.*/Architecture: iphoneos-arm64/' control
           if [ -n "$MAKE_SCHEME" ]; then
             make package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME="$MAKE_SCHEME" THEOS_PLATFORM_DEB_COMPRESSION_TYPE=gzip 2>&1 | tee "build-${BUILD_LABEL}.log"
           else
